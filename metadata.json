@@ -1,0 +1,6 @@
+{
+  "name": "Gully Dash",
+  "description": "Fast 3-lane endless runner featuring a boy in an orange hoodie and backpack. Switch lanes, jump over obstacles, and avoid crashing.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
