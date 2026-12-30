@@ -4,10 +4,13 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  Clock,
   Coins,
+  Flame,
   Gift,
   HelpCircle,
   Home,
+  LogOut,
   Magnet,
   MessageSquareQuote,
   Music,
@@ -19,13 +22,16 @@ import {
   Trophy,
   Volume2,
   VolumeX,
+  Waves,
   X,
   Zap,
 } from 'lucide-react';
 import { AchievementsModal } from './components/AchievementsModal';
 import { CustomizeModal } from './components/CustomizeModal';
 import { DailyCheckInModal } from './components/DailyCheckInModal';
+import { ExitConfirmModal, ExitConfirmMode } from './components/ExitConfirmModal';
 import { GameEngine } from './game/engine';
+import { haptics } from './game/haptics';
 import { memes } from './game/memes';
 import { GameRenderer } from './game/renderer';
 import { sound } from './game/sound';
@@ -35,6 +41,8 @@ import {
   DailyReward,
   HudSnapshot,
   OutfitId,
+  SkillId,
+  SKILLS,
   TimeMode,
   WORLD,
 } from './game/types';
@@ -59,6 +67,16 @@ const INITIAL_HUD: HudSnapshot = {
     doubleTime: 0,
     doubleMax: WORLD.DOUBLE_DURATION,
     hasShield: false,
+  },
+  skills: {
+    charge: 0,
+    ready: false,
+    activeSkill: null,
+    activeTime: 0,
+    activeMax: 0,
+    selectedSkill: 'dash',
+    usesLeft: WORLD.SKILL_MAX_USES_PER_RUN,
+    maxUses: WORLD.SKILL_MAX_USES_PER_RUN,
   },
   timeMode: 'auto',
   biomeId: 'gully',
@@ -117,10 +135,13 @@ export default function App() {
   const [showCustomize, setShowCustomize] = useState(false);
   const [showDailyModal, setShowDailyModal] = useState(false);
   const [showAchievements, setShowAchievements] = useState(false);
+  const [exitConfirmMode, setExitConfirmMode] = useState<ExitConfirmMode | null>(null);
+  const [hasExited, setHasExited] = useState(false);
   const [justClaimedReward, setJustClaimedReward] = useState<DailyReward | null>(null);
   const guidePausedGameRef = useRef(false);
   const dailyPausedGameRef = useRef(false);
   const achievementsPausedGameRef = useRef(false);
+  const exitPausedGameRef = useRef(false);
   const hasAutoPromptedRef = useRef(false);
 
   const flashControl = useCallback((control: Exclude<ActiveControl, null>) => {
@@ -153,6 +174,10 @@ export default function App() {
     flashControl('slide');
   }, [flashControl]);
 
+  const handleActivateSkill = useCallback((id?: SkillId) => {
+    engineRef.current?.activateSkill(id);
+  }, []);
+
   const handleStart = useCallback(() => {
     setShowCustomize(false);
     setShowGuide(false);
@@ -165,10 +190,83 @@ export default function App() {
     setShowGuide(false);
     setShowCustomize(false);
     setShowAchievements(false);
+    setExitConfirmMode(null);
     dailyPausedGameRef.current = false;
     guidePausedGameRef.current = false;
     achievementsPausedGameRef.current = false;
+    exitPausedGameRef.current = false;
     engineRef.current?.goToTitle();
+  }, []);
+
+  const handleRequestQuitRun = useCallback(() => {
+    haptics.tap();
+    if (engineRef.current?.state === 'PLAYING') {
+      engineRef.current.togglePause();
+      exitPausedGameRef.current = true;
+    } else {
+      exitPausedGameRef.current = false;
+    }
+    setExitConfirmMode('quit_run');
+  }, []);
+
+  const handleRequestExitGame = useCallback(() => {
+    haptics.tap();
+    if (engineRef.current?.state === 'PLAYING') {
+      engineRef.current.togglePause();
+      exitPausedGameRef.current = true;
+    } else {
+      exitPausedGameRef.current = false;
+    }
+    setExitConfirmMode('exit_game');
+  }, []);
+
+  const handleCancelExit = useCallback(() => {
+    haptics.tap();
+    setExitConfirmMode(null);
+    if (exitPausedGameRef.current && engineRef.current?.state === 'PAUSED') {
+      engineRef.current.togglePause();
+    }
+    exitPausedGameRef.current = false;
+  }, []);
+
+  const handleConfirmExit = useCallback(() => {
+    haptics.tap();
+    if (exitConfirmMode === 'quit_run') {
+      handleGoToTitle();
+      return;
+    }
+    sound.stopMusic();
+    memes.cancel();
+    setShowGuide(false);
+    setShowCustomize(false);
+    setShowDailyModal(false);
+    setShowAchievements(false);
+    setExitConfirmMode(null);
+    dailyPausedGameRef.current = false;
+    guidePausedGameRef.current = false;
+    achievementsPausedGameRef.current = false;
+    exitPausedGameRef.current = false;
+    engineRef.current?.goToTitle();
+    setHasExited(true);
+    try {
+      window.close();
+    } catch {
+      // Browsers may block closing tabs not opened via script; fallback screen is shown.
+    }
+  }, [exitConfirmMode, handleGoToTitle]);
+
+  const handleRejoinGame = useCallback(() => {
+    haptics.tap();
+    setHasExited(false);
+    setExitConfirmMode(null);
+    engineRef.current?.goToTitle();
+    try {
+      if (!window.history.state?.gullyDashGuard) {
+        window.history.pushState({ gullyDashGuard: true }, '');
+      }
+    } catch {
+      // Ignore restricted history APIs
+    }
   }, []);
 
   const handleOpenCustomize = useCallback(() => {
@@ -371,6 +469,105 @@ export default function App() {
     };
   }, []);
 
+  // Warn before accidentally closing/refreshing the browser tab during an active or paused run
+  useEffect(() => {
+    if (hasExited) return;
+    const isRunActive = hud.state === 'PLAYING' || hud.state === 'PAUSED';
+    if (!isRunActive) return;
+
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [hasExited, hud.state]);
+
+  // Intercept browser/device Back button so it opens the confirmation popup instead of exiting directly
+  const exitGuardStateRef = useRef({
+    hasExited,
+    exitConfirmMode,
+    showDailyModal,
+    showCustomize,
+    showAchievements,
+    showGuide,
+    handleCancelExit,
+    handleCloseDaily,
+    handleCloseCustomize,
+    handleCloseAchievements,
+    handleCloseGuide,
+    handleRequestExitGame,
+    handleRequestQuitRun,
+  });
+
+  exitGuardStateRef.current = {
+    hasExited,
+    exitConfirmMode,
+    showDailyModal,
+    showCustomize,
+    showAchievements,
+    showGuide,
+    handleCancelExit,
+    handleCloseDaily,
+    handleCloseCustomize,
+    handleCloseAchievements,
+    handleCloseGuide,
+    handleRequestExitGame,
+    handleRequestQuitRun,
+  };
+
+  useEffect(() => {
+    try {
+      if (!window.history.state?.gullyDashGuard) {
+        window.history.pushState({ gullyDashGuard: true }, '');
+      }
+    } catch {
+      // Ignore if History API is unavailable
+    }
+
+    const onPopState = () => {
+      const ctx = exitGuardStateRef.current;
+      if (ctx.hasExited) return;
+
+      try {
+        window.history.pushState({ gullyDashGuard: true }, '');
+      } catch {
+        // Ignore
+      }
+
+      if (ctx.exitConfirmMode) {
+        ctx.handleCancelExit();
+        return;
+      }
+      if (ctx.showDailyModal) {
+        ctx.handleCloseDaily();
+        return;
+      }
+      if (ctx.showCustomize) {
+        ctx.handleCloseCustomize();
+        return;
+      }
+      if (ctx.showAchievements) {
+        ctx.handleCloseAchievements();
+        return;
+      }
+      if (ctx.showGuide) {
+        ctx.handleCloseGuide();
+        return;
+      }
+
+      const gameState = engineRef.current?.state;
+      if (gameState === 'PLAYING' || gameState === 'PAUSED') {
+        ctx.handleRequestQuitRun();
+      } else {
+        ctx.handleRequestExitGame();
+      }
+    };
+
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const key = e.key;
@@ -382,6 +579,20 @@ export default function App() {
       }
 
       if (e.repeat) return;
+
+      if (hasExited) {
+        if (key === 'Enter' || key === ' ') {
+          handleRejoinGame();
+        }
+        return;
+      }
+
+      if (exitConfirmMode) {
+        if (key === 'Escape') {
+          handleCancelExit();
+        }
+        return;
+      }
 
       if (showDailyModal) {
         if (key === 'Escape') {
@@ -422,6 +633,11 @@ export default function App() {
         return;
       }
 
+      if (key === 'Escape' && (eng.state === 'TITLE_MENU' || eng.state === 'GAME_OVER')) {
+        handleRequestExitGame();
+        return;
+      }
+
       if (key === 'p' || key === 'P' || key === 'Escape') {
         if (eng.state === 'PLAYING' || eng.state === 'PAUSED') {
           eng.togglePause();
@@ -451,12 +667,20 @@ export default function App() {
         triggerJump();
       } else if (key === 'ArrowDown' || key === 's' || key === 'S') {
         triggerSlide();
+      } else if (key === '1' || key === 'e' || key === 'E') {
+        handleActivateSkill('dash');
+      } else if (key === '2' || key === 'q' || key === 'Q') {
+        handleActivateSkill('shockwave');
+      } else if (key === '3' || key === 'f' || key === 'F') {
+        handleActivateSkill('slowmo');
+      } else if (key === 'Shift') {
+        handleActivateSkill();
       }
     };
 
     window.addEventListener('keydown', onKeyDown, { passive: false });
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleClaimDaily, handleCloseAchievements, handleCloseCustomize, handleCloseDaily, handleCloseGuide, handleToggleMute, hud.streak.canClaimToday, showAchievements, showCustomize, showDailyModal, showGuide, triggerJump, triggerLeft, triggerRight, triggerSlide]);
+  }, [exitConfirmMode, handleActivateSkill, handleCancelExit, handleClaimDaily, handleCloseAchievements, handleCloseCustomize, handleCloseDaily, handleCloseGuide, handleRejoinGame, handleRequestExitGame, handleToggleMute, hasExited, hud.streak.canClaimToday, showAchievements, showCustomize, showDailyModal, showGuide, triggerJump, triggerLeft, triggerRight, triggerSlide]);
 
   const onCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (engineRef.current?.state !== 'PLAYING') return;
@@ -618,111 +842,125 @@ export default function App() {
               )}
             </>
           ) : (
-            <span className="font-display text-lg sm:text-xl font-bold tracking-tight text-white/95 drop-shadow-[0_2px_6px_rgba(15,23,42,0.5)]">
+            <span className="hidden sm:inline font-display text-lg sm:text-xl font-bold tracking-tight text-white/95 drop-shadow-[0_2px_6px_rgba(15,23,42,0.5)]">
               Gully Dash
             </span>
           )}
         </div>
 
-        {/* Right: Achievements, Daily Gift, Help, Music, Sound Mute & Pause controls */}
-        <div className="pointer-events-auto flex items-center gap-2">
-          <button
-            type="button"
-            onClick={handleOpenAchievements}
-            aria-label={
-              totalUnclaimed > 0
-                ? `${totalUnclaimed} rewards ready to claim`
-                : 'Daily missions and badges'
-            }
-            title="Missions & Badges"
-            className="relative flex h-10 w-10 items-center justify-center rounded-xl bg-slate-900/45 text-amber-300 backdrop-blur-sm border border-white/20 transition-transform active:scale-95 hover:bg-slate-900/65 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
-          >
-            <Trophy className="h-5 w-5" />
-            {totalUnclaimed > 0 && (
-              <span
-                aria-hidden="true"
-                className="pointer-events-none absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-400 px-1 text-[9px] font-extrabold text-slate-950 ring-2 ring-slate-900 tabular-nums"
+        {/* Right: Front-page controls (hidden during active gameplay); Pause button while running */}
+        <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-2">
+          {hud.state === 'TITLE_MENU' && (
+            <>
+              <button
+                type="button"
+                onClick={handleOpenAchievements}
+                aria-label={
+                  totalUnclaimed > 0
+                    ? `${totalUnclaimed} rewards ready to claim`
+                    : 'Daily missions and badges'
+                }
+                title="Missions & Badges"
+                className="relative flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl bg-slate-900/45 text-amber-300 backdrop-blur-sm border border-white/20 transition-transform active:scale-95 hover:bg-slate-900/65 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
               >
-                {totalUnclaimed}
-              </span>
-            )}
-          </button>
+                <Trophy className="h-[18px] w-[18px] sm:h-5 sm:w-5" />
+                {totalUnclaimed > 0 && (
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-400 px-1 text-[9px] font-extrabold text-slate-950 ring-2 ring-slate-900 tabular-nums"
+                  >
+                    {totalUnclaimed}
+                  </span>
+                )}
+              </button>
 
-          <button
-            type="button"
-            onClick={handleOpenDaily}
-            aria-label={hud.streak.canClaimToday ? 'Daily reward ready to claim' : 'Daily check-in streak'}
-            title="Daily check-in rewards"
-            className="relative flex h-10 w-10 items-center justify-center rounded-xl bg-slate-900/45 text-amber-200 backdrop-blur-sm border border-white/20 transition-transform active:scale-95 hover:bg-slate-900/65 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
-          >
-            <Gift className="h-5 w-5" />
-            {hud.streak.canClaimToday && (
-              <span
-                aria-hidden="true"
-                className="pointer-events-none absolute -top-0.5 -right-0.5 h-3 w-3 rounded-full bg-orange-400 ring-2 ring-slate-900 animate-pulse"
-              />
-            )}
-          </button>
+              <button
+                type="button"
+                onClick={handleOpenDaily}
+                aria-label={hud.streak.canClaimToday ? 'Daily reward ready to claim' : 'Daily check-in streak'}
+                title="Daily check-in rewards"
+                className="relative flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl bg-slate-900/45 text-amber-200 backdrop-blur-sm border border-white/20 transition-transform active:scale-95 hover:bg-slate-900/65 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+              >
+                <Gift className="h-[18px] w-[18px] sm:h-5 sm:w-5" />
+                {hud.streak.canClaimToday && (
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute -top-0.5 -right-0.5 h-3 w-3 rounded-full bg-orange-400 ring-2 ring-slate-900 animate-pulse"
+                  />
+                )}
+              </button>
 
-          <button
-            type="button"
-            onClick={handleOpenGuide}
-            aria-label="How to play"
-            title="How to play"
-            className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-900/45 text-white backdrop-blur-sm border border-white/20 transition-transform active:scale-95 hover:bg-slate-900/65 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400"
-          >
-            <HelpCircle className="h-5 w-5" />
-          </button>
+              <button
+                type="button"
+                onClick={handleOpenGuide}
+                aria-label="How to play"
+                title="How to play"
+                className="flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl bg-slate-900/45 text-white backdrop-blur-sm border border-white/20 transition-transform active:scale-95 hover:bg-slate-900/65 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400"
+              >
+                <HelpCircle className="h-[18px] w-[18px] sm:h-5 sm:w-5" />
+              </button>
 
-          <button
-            type="button"
-            onClick={handleToggleMemes}
-            aria-label={hud.memesEnabled ? 'Mute Hindi meme reactions' : 'Unmute Hindi meme reactions'}
-            title={hud.memesEnabled ? 'Meme reactions on' : 'Meme reactions off'}
-            className={`relative flex h-10 w-10 items-center justify-center rounded-xl backdrop-blur-sm border transition-transform active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 ${
-              hud.memesEnabled
-                ? 'bg-slate-900/45 text-orange-200 border-white/20 hover:bg-slate-900/65'
-                : 'bg-slate-900/45 text-white/45 border-white/15 hover:bg-slate-900/65'
-            }`}
-          >
-            <MessageSquareQuote className="h-5 w-5" />
-            {!hud.memesEnabled && (
-              <span
-                aria-hidden="true"
-                className="pointer-events-none absolute h-0.5 w-6 -rotate-45 rounded-full bg-rose-400"
-              />
-            )}
-          </button>
+              <button
+                type="button"
+                onClick={handleToggleMemes}
+                aria-label={hud.memesEnabled ? 'Mute Hindi meme reactions' : 'Unmute Hindi meme reactions'}
+                title={hud.memesEnabled ? 'Meme reactions on' : 'Meme reactions off'}
+                className={`relative flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl backdrop-blur-sm border transition-transform active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 ${
+                  hud.memesEnabled
+                    ? 'bg-slate-900/45 text-orange-200 border-white/20 hover:bg-slate-900/65'
+                    : 'bg-slate-900/45 text-white/45 border-white/15 hover:bg-slate-900/65'
+                }`}
+              >
+                <MessageSquareQuote className="h-[18px] w-[18px] sm:h-5 sm:w-5" />
+                {!hud.memesEnabled && (
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute h-0.5 w-6 -rotate-45 rounded-full bg-rose-400"
+                  />
+                )}
+              </button>
 
-          <button
-            type="button"
-            onClick={handleToggleMusic}
-            aria-label={musicMuted ? 'Unmute background music' : 'Mute background music'}
-            title={musicMuted ? 'Music off' : 'Music on'}
-            className={`relative flex h-10 w-10 items-center justify-center rounded-xl backdrop-blur-sm border transition-transform active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400 ${
-              musicMuted
-                ? 'bg-slate-900/45 text-white/45 border-white/15 hover:bg-slate-900/65'
-                : 'bg-slate-900/45 text-amber-200 border-white/20 hover:bg-slate-900/65'
-            }`}
-          >
-            <Music className="h-5 w-5" />
-            {musicMuted && (
-              <span
-                aria-hidden="true"
-                className="pointer-events-none absolute h-0.5 w-6 -rotate-45 rounded-full bg-rose-400"
-              />
-            )}
-          </button>
+              <button
+                type="button"
+                onClick={handleToggleMusic}
+                aria-label={musicMuted ? 'Unmute background music' : 'Mute background music'}
+                title={musicMuted ? 'Music off' : 'Music on'}
+                className={`relative flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl backdrop-blur-sm border transition-transform active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400 ${
+                  musicMuted
+                    ? 'bg-slate-900/45 text-white/45 border-white/15 hover:bg-slate-900/65'
+                    : 'bg-slate-900/45 text-amber-200 border-white/20 hover:bg-slate-900/65'
+                }`}
+              >
+                <Music className="h-[18px] w-[18px] sm:h-5 sm:w-5" />
+                {musicMuted && (
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute h-0.5 w-6 -rotate-45 rounded-full bg-rose-400"
+                  />
+                )}
+              </button>
 
-          <button
-            type="button"
-            onClick={handleToggleMute}
-            aria-label={muted ? 'Unmute all audio' : 'Mute all audio'}
-            title={muted ? 'Audio muted' : 'Audio on'}
-            className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-900/45 text-white backdrop-blur-sm border border-white/20 transition-transform active:scale-95 hover:bg-slate-900/65 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400"
-          >
-            {muted ? <VolumeX className="h-5 w-5" /> : <Volume2 className="h-5 w-5" />}
-          </button>
+              <button
+                type="button"
+                onClick={handleToggleMute}
+                aria-label={muted ? 'Unmute all audio' : 'Mute all audio'}
+                title={muted ? 'Audio muted' : 'Audio on'}
+                className="flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl bg-slate-900/45 text-white backdrop-blur-sm border border-white/20 transition-transform active:scale-95 hover:bg-slate-900/65 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400"
+              >
+                {muted ? <VolumeX className="h-[18px] w-[18px] sm:h-5 sm:w-5" /> : <Volume2 className="h-[18px] w-[18px] sm:h-5 sm:w-5" />}
+              </button>
+
+              <button
+                type="button"
+                onClick={handleRequestExitGame}
+                aria-label="Exit game"
+                title="Exit game"
+                className="flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl bg-slate-900/45 text-rose-200 backdrop-blur-sm border border-white/20 transition-all active:scale-95 hover:bg-rose-500/35 hover:border-rose-300/45 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300"
+              >
+                <LogOut className="h-[18px] w-[18px] sm:h-5 sm:w-5" />
+              </button>
+            </>
+          )}
 
           {(hud.state === 'PLAYING' || hud.state === 'PAUSED') && (
             <button
@@ -935,6 +1173,156 @@ export default function App() {
         </div>
       )}
 
+      {/* SPECIAL SKILLS DOCK (compact charge ring while charging; expands into 3 choices when 100% READY; max 2 uses per run) */}
+      {hud.state === 'PLAYING' && (() => {
+        const { charge, ready, activeSkill, activeTime, activeMax, usesLeft, maxUses } = hud.skills;
+        const depleted = usesLeft <= 0 && !activeSkill;
+        const radius = 23;
+        const circumference = 2 * Math.PI * radius;
+        const progress = activeSkill
+          ? Math.max(0, Math.min(1, activeMax > 0 ? activeTime / activeMax : 0))
+          : depleted
+            ? 0
+            : Math.max(0, Math.min(1, charge / 100));
+        const dashOffset = circumference * (1 - progress);
+        const activeCfg = activeSkill ? SKILLS.find((s) => s.id === activeSkill) : null;
+        const ringColor = activeCfg
+          ? activeCfg.accent
+          : depleted
+            ? 'rgba(148,163,184,0.3)'
+            : ready
+              ? '#FDE047'
+              : '#FB923C';
+
+        const renderSkillIcon = (id: SkillId, className: string) => {
+          if (id === 'dash') return <Flame className={className} />;
+          if (id === 'shockwave') return <Waves className={className} />;
+          return <Clock className={className} />;
+        };
+
+        return (
+          <div className="pointer-events-none fixed bottom-5 right-4 md:bottom-24 md:right-8 z-20 flex flex-col items-end gap-2">
+            {ready ? (
+              <div className="pointer-events-auto flex flex-col items-end gap-1.5">
+                <span className="rounded-md bg-slate-950/80 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-amber-300 border border-amber-300/45 animate-pulse tabular-nums">
+                  Skill Ready · {usesLeft} left
+                </span>
+                <div className="flex items-center gap-2">
+                  {SKILLS.map((sk) => {
+                    const colorClass =
+                      sk.id === 'dash'
+                        ? 'from-orange-400 to-amber-500 border-amber-200/80 shadow-orange-500/45'
+                        : sk.id === 'shockwave'
+                          ? 'from-cyan-400 to-sky-500 border-cyan-100/80 shadow-cyan-500/45'
+                          : 'from-violet-400 to-indigo-500 border-violet-200/80 shadow-violet-500/45';
+                    return (
+                      <button
+                        key={sk.id}
+                        type="button"
+                        onPointerDown={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          handleActivateSkill(sk.id);
+                        }}
+                        aria-label={`Activate ${sk.name} (${usesLeft} left)`}
+                        title={`${sk.name} (${sk.hotkey})`}
+                        className={`relative flex h-14 w-14 flex-col items-center justify-center rounded-2xl border bg-gradient-to-b text-slate-950 shadow-lg transition-transform active:scale-90 hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${colorClass}`}
+                      >
+                        <span className="hidden md:flex absolute -top-1.5 -right-1.5 h-4 min-w-4 items-center justify-center rounded bg-slate-950 px-1 text-[9px] font-extrabold text-white border border-white/25">
+                          {sk.hotkey}
+                        </span>
+                        {renderSkillIcon(sk.id, 'h-5 w-5 stroke-[2.5]')}
+                        <span className="mt-0.5 font-display text-[10px] font-extrabold leading-none tracking-tight">
+                          {sk.shortLabel}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : (
+              <div className="flex flex-col items-center gap-1">
+                <div
+                  aria-label={
+                    activeSkill
+                      ? `${activeCfg?.name} active`
+                      : depleted
+                        ? 'No skill uses left this run'
+                        : `Skill charging ${charge}%, ${usesLeft} of ${maxUses} uses left`
+                  }
+                  className={`relative flex h-14 w-14 items-center justify-center rounded-full backdrop-blur-sm border shadow-lg ${
+                    depleted
+                      ? 'bg-slate-950/42 border-white/10 opacity-60'
+                      : 'bg-slate-950/62 border-white/15'
+                  }`}
+                >
+                  <svg className="h-14 w-14 -rotate-90" viewBox="0 0 56 56" aria-hidden="true">
+                    <circle
+                      cx="28"
+                      cy="28"
+                      r={radius}
+                      fill="none"
+                      stroke="rgba(255,255,255,0.14)"
+                      strokeWidth="4"
+                    />
+                    <circle
+                      cx="28"
+                      cy="28"
+                      r={radius}
+                      fill="none"
+                      stroke={ringColor}
+                      strokeWidth="4"
+                      strokeLinecap="round"
+                      strokeDasharray={circumference}
+                      strokeDashoffset={dashOffset}
+                      className="transition-[stroke-dashoffset] duration-75"
+                    />
+                  </svg>
+                  <div className="absolute inset-0 flex flex-col items-center justify-center leading-none">
+                    {activeSkill ? (
+                      <>
+                        {renderSkillIcon(activeSkill, 'h-4 w-4 text-white')}
+                        <span className="mt-0.5 text-[9px] font-extrabold text-white tabular-nums">
+                          {activeTime.toFixed(1)}s
+                        </span>
+                      </>
+                    ) : depleted ? (
+                      <>
+                        <Zap className="h-3.5 w-3.5 text-slate-400" />
+                        <span className="mt-0.5 text-[10px] font-extrabold text-slate-300 tabular-nums">
+                          0/{maxUses}
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <Zap className="h-3.5 w-3.5 text-amber-300" />
+                        <span className="mt-0.5 text-[10px] font-extrabold text-white/90 tabular-nums">
+                          {charge}%
+                        </span>
+                      </>
+                    )}
+                  </div>
+                </div>
+                {!depleted && (
+                  <div className="flex items-center gap-1" aria-hidden="true">
+                    {Array.from({ length: maxUses }).map((_, idx) => (
+                      <span
+                        key={idx}
+                        className={`h-1.5 w-1.5 rounded-full ${
+                          idx < usesLeft
+                            ? 'bg-amber-300 shadow-[0_0_5px_rgba(253,224,71,0.75)]'
+                            : 'bg-white/20'
+                        }`}
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
       {/* TITLE OVERLAY — clean & uncluttered hero framing */}
       {hud.state === 'TITLE_MENU' && !showCustomize && (
         <div className="pointer-events-none fixed inset-0 z-10 flex flex-col items-center justify-between px-6 pt-[9vh] pb-[6vh]">
@@ -996,7 +1384,7 @@ export default function App() {
       )}
 
       {/* PAUSED OVERLAY */}
-      {hud.state === 'PAUSED' && !showGuide && !showDailyModal && !showCustomize && !showAchievements && (
+      {hud.state === 'PAUSED' && !showGuide && !showDailyModal && !showCustomize && !showAchievements && !exitConfirmMode && (
         <div className="fixed inset-0 z-30 flex items-center justify-center bg-slate-950/55 px-4 backdrop-blur-xs">
           <div className="w-full max-w-xs rounded-2xl bg-slate-900/92 p-7 text-center shadow-2xl border border-white/15">
             <h2 className="font-display text-3xl font-extrabold tracking-tight text-white">
@@ -1021,11 +1409,19 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={handleGoToTitle}
+                onClick={handleRequestQuitRun}
                 className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-800/70 px-5 py-2.5 text-sm font-semibold text-slate-200 border border-white/10 transition-colors hover:bg-slate-700 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 whitespace-nowrap"
               >
                 <Home className="h-4 w-4" />
                 <span>Main Menu</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleRequestExitGame}
+                className="mt-0.5 flex w-full items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold text-rose-300/90 transition-colors hover:bg-rose-500/12 hover:text-rose-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300 whitespace-nowrap"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                <span>Exit Game</span>
               </button>
             </div>
           </div>
@@ -1140,6 +1536,15 @@ export default function App() {
                 <span>Customize</span>
               </button>
             </div>
+
+            <button
+              type="button"
+              onClick={handleRequestExitGame}
+              className="mt-2.5 inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-slate-400 transition-colors hover:bg-rose-500/12 hover:text-rose-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300 whitespace-nowrap"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span>Exit Game</span>
+            </button>
           </div>
         </div>
       )}
@@ -1214,6 +1619,29 @@ export default function App() {
               </div>
             </div>
 
+            <div className="mt-3 rounded-xl bg-slate-800/65 p-2.5 border border-white/10">
+              <p className="text-[10px] font-extrabold uppercase tracking-wider text-amber-300 mb-1.5">
+                Special Skills · Max {WORLD.SKILL_MAX_USES_PER_RUN} uses per run
+              </p>
+              <div className="grid grid-cols-3 gap-2 text-center text-[11px] text-slate-200">
+                <div className="flex flex-col items-center gap-0.5">
+                  <Flame className="h-4 w-4 text-orange-400" />
+                  <span className="font-bold">Dash [1]</span>
+                  <span className="text-[10px] text-slate-400">Smash obstacles</span>
+                </div>
+                <div className="flex flex-col items-center gap-0.5">
+                  <Waves className="h-4 w-4 text-cyan-400" />
+                  <span className="font-bold">Blast [2]</span>
+                  <span className="text-[10px] text-slate-400">Clear 3 lanes</span>
+                </div>
+                <div className="flex flex-col items-center gap-0.5">
+                  <Clock className="h-4 w-4 text-violet-400" />
+                  <span className="font-bold">Slow [3]</span>
+                  <span className="text-[10px] text-slate-400">Slow traffic 2×</span>
+                </div>
+              </div>
+            </div>
+
             <p className="mt-3 text-center text-xs text-slate-400">
               Speed increases at 100m, 200m, 500m, 1km, 2km, 5km &amp; 10km.
               One unshielded hit ends the run.
@@ -1267,6 +1695,84 @@ export default function App() {
           onOpenDaily={handleOpenDaily}
           onClose={handleCloseCustomize}
         />
+      )}
+      {/* EXIT CONFIRMATION MODAL */}
+      {exitConfirmMode && (
+        <ExitConfirmModal
+          mode={exitConfirmMode}
+          score={hud.score}
+          distance={hud.distance}
+          coins={hud.coins}
+          bestScore={hud.bestScore}
+          totalCoins={hud.totalCoins}
+          unlockedBadges={hud.achievements.unlockedCount}
+          totalBadges={hud.achievements.totalCount}
+          onConfirm={handleConfirmExit}
+          onCancel={handleCancelExit}
+        />
+      )}
+
+      {/* EXITED / SEE YOU SOON FALLBACK SCREEN */}
+      {hasExited && (
+        <div
+          className="animate-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-gradient-to-b from-slate-900 via-slate-950 to-slate-950 px-5"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Game exited"
+        >
+          <div className="animate-modal-pop relative w-full max-w-sm overflow-hidden rounded-3xl border border-white/12 bg-slate-900/95 p-7 text-center shadow-[0_30px_80px_rgba(2,6,23,0.9)]">
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -top-16 left-1/2 h-36 w-56 -translate-x-1/2 rounded-full bg-orange-500/20 blur-3xl"
+            />
+            <span className="relative inline-flex items-center gap-1.5 rounded-full border border-emerald-400/30 bg-emerald-500/12 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-emerald-300">
+              Progress Saved
+            </span>
+            <h2 className="relative mt-4 font-display text-3xl font-extrabold tracking-tight text-white">
+              See You Soon!
+            </h2>
+            <p className="relative mt-1.5 text-sm text-slate-300/90">
+              Thanks for running the streets in <span className="font-semibold text-white">Gully Dash</span>.
+            </p>
+
+            <div className="relative mt-5 grid grid-cols-3 gap-2 rounded-2xl border border-white/10 bg-slate-950/60 px-3 py-3.5">
+              <div className="flex flex-col items-center">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Best</span>
+                <span className="mt-0.5 font-display text-lg font-extrabold text-white tabular-nums">
+                  {hud.bestScore.toLocaleString()}
+                </span>
+              </div>
+              <div className="flex flex-col items-center border-x border-white/10 px-1">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Coins</span>
+                <span className="mt-0.5 inline-flex items-center gap-1 font-display text-lg font-extrabold text-amber-300 tabular-nums">
+                  <Coins className="h-3.5 w-3.5 shrink-0" />
+                  {hud.totalCoins.toLocaleString()}
+                </span>
+              </div>
+              <div className="flex flex-col items-center">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Badges</span>
+                <span className="mt-0.5 inline-flex items-center gap-1 font-display text-lg font-extrabold text-emerald-300 tabular-nums">
+                  <Trophy className="h-3.5 w-3.5 shrink-0" />
+                  {hud.achievements.unlockedCount}/{hud.achievements.totalCount}
+                </span>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              autoFocus
+              onClick={handleRejoinGame}
+              className="relative mt-6 flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-b from-orange-400 to-orange-500 px-6 py-3.5 font-display text-base font-extrabold text-white shadow-[0_8px_24px_rgba(249,115,22,0.35)] ring-1 ring-orange-200/40 transition-all hover:from-orange-300 hover:to-orange-400 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-orange-300/70"
+            >
+              <Play className="h-4 w-4 fill-current" />
+              <span>Play Gully Dash</span>
+            </button>
+
+            <p className="relative mt-3.5 text-[11px] font-medium text-slate-500">
+              You can safely close this tab or window.
+            </p>
+          </div>
+        </div>
       )}
     </div>
   );

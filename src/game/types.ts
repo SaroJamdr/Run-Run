@@ -310,6 +310,59 @@ export type ObstacleKind =
 
 export type PowerUpType = 'magnet' | 'shield' | 'double';
 
+export type SkillId = 'dash' | 'shockwave' | 'slowmo';
+
+export interface SkillConfig {
+  id: SkillId;
+  name: string;
+  shortLabel: string;
+  hotkey: string;
+  duration: number;
+  accent: string;
+  description: string;
+}
+
+export const SKILLS: SkillConfig[] = [
+  {
+    id: 'dash',
+    name: 'Nitro Dash',
+    shortLabel: 'Dash',
+    hotkey: '1',
+    duration: 3.2,
+    accent: '#FB923C',
+    description: 'Rocket sprint that smashes obstacles & grabs coins',
+  },
+  {
+    id: 'shockwave',
+    name: 'Shockwave',
+    shortLabel: 'Blast',
+    hotkey: '2',
+    duration: 0.9,
+    accent: '#22D3EE',
+    description: 'Blasts away every obstacle ahead in all 3 lanes',
+  },
+  {
+    id: 'slowmo',
+    name: 'Slow-Mo',
+    shortLabel: 'Slow',
+    hotkey: '3',
+    duration: 4.2,
+    accent: '#A78BFA',
+    description: 'Slows traffic while keeping your reflexes full speed',
+  },
+];
+
+export interface SkillsStatus {
+  charge: number;         // 0..100
+  ready: boolean;
+  activeSkill: SkillId | null;
+  activeTime: number;
+  activeMax: number;
+  selectedSkill: SkillId;
+  usesLeft: number;
+  maxUses: number;
+}
+
 export interface Obstacle {
   id: number;
   lane: Lane;
@@ -537,6 +590,7 @@ export interface HudSnapshot {
   comboProgress: number; // 0..1 remaining time bar
   nearMissCount: number;
   powerUps: ActivePowerUpStatus;
+  skills: SkillsStatus;
   timeMode: TimeMode;
   biomeId: BiomeId;
   outfitId: OutfitId;
@@ -590,6 +644,11 @@ export const WORLD = {
   MAGNET_DURATION: 7.5,
   DOUBLE_DURATION: 8.5,
   COMBO_DURATION: 4.5,
+  SKILL_DASH_DURATION: 3.2,
+  SKILL_SHOCKWAVE_DURATION: 0.9,
+  SKILL_SLOWMO_DURATION: 4.2,
+  SKILL_SHOCKWAVE_RANGE: 42,
+  SKILL_MAX_USES_PER_RUN: 2,
   STORAGE_BEST_KEY: 'gully_dash_best_score_v1',
   STORAGE_BEST_DIST_KEY: 'gully_dash_best_dist_v1',
   STORAGE_TOTAL_COINS_KEY: 'gully_dash_total_coins_v1',

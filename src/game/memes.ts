@@ -10,73 +10,94 @@ export interface MemeLine {
 }
 
 const CRASH_MEMES_GENERAL: MemeLine[] = [
+  { text: 'AH! YEH KYA HUA?!', clip: 'ye_kya_hua.mp3', mood: 'crash', volume: 0.88, maxMs: 2600 },
+  { text: 'AAYEIN?!', clip: 'aayein.mp3', mood: 'crash', volume: 0.88 },
+  { text: 'HEY PRABHU! HEY HARIRAM!', clip: 'he_prabhu.mp3', mood: 'crash', volume: 0.86, maxMs: 2800 },
   { text: 'ARRE BHAI BHAI BHAI!', clip: 'are_bhai.mp3', mood: 'crash', volume: 0.85, maxMs: 2400 },
   { text: 'EMOTIONAL DAMAGE!', clip: 'emotional_damage.mp3', mood: 'crash', volume: 0.86, maxMs: 2200 },
+  { text: 'BAIGAN!', clip: 'baigan.mp3', mood: 'crash', volume: 0.88 },
   { text: 'BRUH...', clip: 'bruh.mp3', mood: 'crash', volume: 0.82 },
   { text: 'BOOM! GAYA BHAI!', clip: 'vine_boom.mp3', mood: 'crash', volume: 0.82 },
   { text: 'TU TO GAYA BETE!', clip: 'tu_to_gaya.mp3', mood: 'crash', volume: 0.85, maxMs: 2600 },
 ];
 
 const CRASH_MEMES_VAN: MemeLine[] = [
+  { text: 'AH! YEH KYA HUA?!', clip: 'ye_kya_hua.mp3', mood: 'crash', volume: 0.88, maxMs: 2600 },
+  { text: 'HEY PRABHU! GAADI AA GAYI!', clip: 'he_prabhu.mp3', mood: 'crash', volume: 0.86, maxMs: 2800 },
   { text: 'GAADI WALA AAYA! TU GAYA!', clip: 'tu_to_gaya.mp3', mood: 'crash', volume: 0.86, maxMs: 2600 },
+  { text: 'GAZAB TOPIBAAZ AADMI HO!', clip: 'gazab_topibaaz.mp3', mood: 'crash', volume: 0.84, maxMs: 2500 },
   { text: 'SIDHA VAN SE TAKKAR!', clip: 'vine_boom.mp3', mood: 'crash', volume: 0.85 },
-  { text: 'EMOTIONAL DAMAGE!', clip: 'emotional_damage.mp3', mood: 'crash', volume: 0.85, maxMs: 2200 },
 ];
 
 const CRASH_MEMES_AUTO: MemeLine[] = [
   { text: 'AUTO WALE BHAIYA SIDE DO!', clip: 'are_bhai.mp3', mood: 'crash', volume: 0.86, maxMs: 2400 },
+  { text: 'OO BAS KARO BHAI!', clip: 'bas_karo_bhai.mp3', mood: 'crash', volume: 0.85, maxMs: 2400 },
   { text: 'METER DOWN! TU GAYA!', clip: 'tu_to_gaya.mp3', mood: 'crash', volume: 0.85, maxMs: 2600 },
-  { text: 'SIDHA AUTO SE TAKKAR!', clip: 'vine_boom.mp3', mood: 'crash', volume: 0.84 },
+  { text: 'AAYEIN?! AUTO SE TAKKAR!', clip: 'aayein.mp3', mood: 'crash', volume: 0.88 },
+  { text: 'EMOTIONAL DAMAGE!', clip: 'emotional_damage.mp3', mood: 'crash', volume: 0.85, maxMs: 2200 },
 ];
 
 const CRASH_MEMES_CHAI: MemeLine[] = [
   { text: 'ARRE MERI CHAI GIRA DI!', clip: 'are_bhai.mp3', mood: 'crash', volume: 0.86, maxMs: 2400 },
-  { text: 'EK CUTTING, EK CRASH!', clip: 'bruh.mp3', mood: 'crash', volume: 0.85 },
-  { text: 'EMOTIONAL DAMAGE!', clip: 'emotional_damage.mp3', mood: 'crash', volume: 0.86, maxMs: 2200 },
+  { text: 'ARE KEHNA KYA CHAHTE HO?!', clip: 'kehna_kya.mp3', mood: 'crash', volume: 0.85, maxMs: 2300 },
+  { text: 'AH! YEH KYA HUA CHAI KO?!', clip: 'ye_kya_hua.mp3', mood: 'crash', volume: 0.88, maxMs: 2600 },
+  { text: 'BAIGAN! CHAI GAYI!', clip: 'baigan.mp3', mood: 'crash', volume: 0.88 },
 ];
 
 const CRASH_MEMES_OVERHEAD: MemeLine[] = [
+  { text: 'ARE KEHNA KYA CHAHTE HO?!', clip: 'kehna_kya.mp3', mood: 'crash', volume: 0.85, maxMs: 2300 },
+  { text: 'AH! YEH KYA HUA?!', clip: 'ye_kya_hua.mp3', mood: 'crash', volume: 0.88, maxMs: 2600 },
+  { text: 'AAYEIN?! SLIDE KARNA THA!', clip: 'aayein.mp3', mood: 'crash', volume: 0.88 },
   { text: 'DHAM! SIR BACHA KE BHAI!', clip: 'vine_boom.mp3', mood: 'crash', volume: 0.86 },
-  { text: 'NEECHE SE SLIDE KARNA THA!', clip: 'bruh.mp3', mood: 'crash', volume: 0.84 },
   { text: 'SAR PHUT GAYA! DAMAGE!', clip: 'emotional_damage.mp3', mood: 'crash', volume: 0.85, maxMs: 2200 },
 ];
 
 const GAME_OVER_MEMES: MemeLine[] = [
   { text: 'Khatam! Tata! Bye bye!', clip: 'khatam.mp3', mood: 'gameover', volume: 0.86, maxMs: 2800 },
+  { text: 'Ruko zara! Sabar karo!', clip: 'ruko_zara.mp3', mood: 'gameover', volume: 0.82, maxMs: 2600 },
+  { text: 'Gazab topibaaz aadmi ho!', clip: 'gazab_topibaaz.mp3', mood: 'gameover', volume: 0.84, maxMs: 2600 },
   { text: 'Moye Moye ho gaya bhai!', clip: 'moye_moye.mp3', mood: 'gameover', volume: 0.72, maxMs: 2700 },
   { text: 'Oh no no no! Fir se khel!', clip: 'oh_no_laugh.mp3', mood: 'gameover', volume: 0.72, maxMs: 2500 },
+  { text: 'Oo bas karo bhai! Fir se!', clip: 'bas_karo_bhai.mp3', mood: 'gameover', volume: 0.82, maxMs: 2500 },
 ];
 
 const NEW_BEST_MEMES: MemeLine[] = [
+  { text: 'ELVISH BHAI KE AAGE KOI?!', clip: 'elvish_bhai.mp3', mood: 'gameover', volume: 0.82, maxMs: 2900 },
   { text: 'Waah kya scene hai! Legend!', clip: 'waah_kya_scene.mp3', mood: 'gameover', volume: 0.84, maxMs: 2800 },
+  { text: 'Maja aaya! Naya best!', clip: 'maja_aaya.mp3', mood: 'gameover', volume: 0.84, maxMs: 2400 },
   { text: 'Shabash beta! Naya best!', clip: 'shabash_beta.mp3', mood: 'gameover', volume: 0.86, maxMs: 2400 },
 ];
 
 const BOOST_MEMES: MemeLine[] = [
   { text: 'ABHI MAZA AAYEGA NA BHIDU!', clip: 'abhi_maza.mp3', mood: 'hype', volume: 0.68, maxMs: 2100 },
+  { text: 'MAJA AAYA!', clip: 'maja_aaya.mp3', mood: 'hype', volume: 0.68, maxMs: 1900 },
   { text: 'WOW! UD GAYA BHAI!', clip: 'wow.mp3', mood: 'hype', volume: 0.65, maxMs: 1800 },
 ];
 
 const SHIELD_MEMES: MemeLine[] = [
+  { text: 'MIRACLE! MIRACLE!', clip: 'miracle.mp3', mood: 'save', volume: 0.82, maxMs: 2200 },
   { text: 'ARE WAAH! BACH GAYA!', clip: 'are_waah.mp3', mood: 'save', volume: 0.78, maxMs: 1800 },
   { text: 'SHABASH BETA! SHIELD OP!', clip: 'shabash_beta.mp3', mood: 'save', volume: 0.78, maxMs: 1800 },
 ];
 
 const COMBO_MEMES: MemeLine[] = [
+  { text: 'MAJA AAYA!', clip: 'maja_aaya.mp3', mood: 'hype', volume: 0.62, maxMs: 1600 },
   { text: 'ARE WAAH!', clip: 'are_waah.mp3', mood: 'hype', volume: 0.62, maxMs: 1500 },
   { text: 'WOW! PRO PLAYER!', clip: 'wow.mp3', mood: 'hype', volume: 0.58, maxMs: 1500 },
   { text: 'WAAH KYA SCENE HAI!', clip: 'waah_kya_scene.mp3', mood: 'hype', volume: 0.62, maxMs: 1700 },
 ];
 
 const MILESTONE_MEMES: MemeLine[] = [
+  { text: 'RUKO ZARA! SABAR KARO!', clip: 'ruko_zara.mp3', mood: 'hype', volume: 0.68, maxMs: 2200 },
   { text: 'ABHI MAZA AAYEGA NA BHIDU!', clip: 'abhi_maza.mp3', mood: 'hype', volume: 0.68, maxMs: 2200 },
   { text: 'PAISA HI PAISA HOGA!', clip: 'paisa_hi_paisa.mp3', mood: 'hype', volume: 0.7, maxMs: 2200 },
 ];
 
 const NEW_RECORD_MEMES: MemeLine[] = [
+  { text: 'ELVISH BHAI! SYSTUMM!', clip: 'elvish_bhai.mp3', mood: 'hype', volume: 0.76, maxMs: 2600 },
   { text: 'PAISA HI PAISA! NAYA RECORD!', clip: 'paisa_hi_paisa.mp3', mood: 'hype', volume: 0.78, maxMs: 2400 },
+  { text: 'MIRACLE! MIRACLE! BEST!', clip: 'miracle.mp3', mood: 'hype', volume: 0.78, maxMs: 2200 },
   { text: 'WAAH KYA SCENE HAI! NEW BEST!', clip: 'waah_kya_scene.mp3', mood: 'hype', volume: 0.78, maxMs: 2400 },
-  { text: 'SHABASH BETA! NEW RECORD!', clip: 'shabash_beta.mp3', mood: 'hype', volume: 0.8, maxMs: 2200 },
 ];
 
 const BIOME_MEMES: Record<Exclude<BiomeId, 'gully'>, MemeLine> = {
@@ -88,10 +109,11 @@ const BIOME_MEMES: Record<Exclude<BiomeId, 'gully'>, MemeLine> = {
     maxMs: 2100,
   },
   monsoon: {
-    text: 'BAARISH MEIN FISAL MAT JANA!',
-    clip: 'vine_boom.mp3',
+    text: 'HEY PRABHU! BAARISH AA GAYI!',
+    clip: 'he_prabhu.mp3',
     mood: 'biome',
-    volume: 0.62,
+    volume: 0.64,
+    maxMs: 2200,
   },
   festival: {
     text: 'DIWALI VIBES! KYA SCENE HAI!',
@@ -123,6 +145,7 @@ const ALL_CLIPS = Array.from(
 class MemeEngine {
   private lastPlayedAt = 0;
   private lastClipByCategory = new Map<string, string>();
+  private lastGlobalClip: string | null = null;
   private lastGameOverLine: MemeLine = GAME_OVER_MEMES[0];
   private gameOverTimer: number | null = null;
   private clipStopTimer: number | null = null;
@@ -189,12 +212,15 @@ class MemeEngine {
 
   private pickFresh(arr: MemeLine[], category: string): MemeLine {
     if (arr.length <= 1) return arr[0];
-    const last = this.lastClipByCategory.get(category);
-    const candidates = last ? arr.filter((m) => m.clip !== last) : arr;
-    const chosen = (candidates.length > 0 ? candidates : arr)[
-      Math.floor(Math.random() * (candidates.length > 0 ? candidates.length : arr.length))
-    ];
+    const lastCat = this.lastClipByCategory.get(category);
+    let candidates = arr.filter((m) => m.clip !== lastCat && m.clip !== this.lastGlobalClip);
+    if (candidates.length === 0) {
+      candidates = arr.filter((m) => m.clip !== lastCat);
+    }
+    const pool = candidates.length > 0 ? candidates : arr;
+    const chosen = pool[Math.floor(Math.random() * pool.length)];
     this.lastClipByCategory.set(category, chosen.clip);
+    this.lastGlobalClip = chosen.clip;
     return chosen;
   }
 

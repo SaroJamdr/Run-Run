@@ -151,9 +151,10 @@ export class GameRenderer {
     const queue: DrawItem[] = [];
 
     for (const prop of engine.scenery) {
-      if (prop.z > 0.5 && prop.z < WORLD.SPAWN_Z + 12) {
+      const backZ = prop.z + (prop.kind === 'building' ? prop.depth : 0.8);
+      if (backZ > 0.22 && prop.z < WORLD.SPAWN_Z + 12) {
         queue.push({
-          z: prop.z,
+          z: prop.kind === 'building' ? Math.max(0.25, prop.z + prop.depth * 0.48) : prop.z,
           draw: () => this.drawSceneryProp(ctx, prop, cycle),
         });
       }
@@ -214,6 +215,14 @@ export class GameRenderer {
     // 8b. Monsoon slanted rain overlay (lightweight & non-glaring)
     if (engine.biomeId === 'monsoon') {
       this.drawMonsoonRain(ctx, w, h, engine.time);
+    }
+
+    // 8c. Special Skill world & screen effects
+    if (engine.shockwaveAlpha > 0.01 && engine.shockwaveZ > 0) {
+      this.drawShockwave(ctx, engine);
+    }
+    if (engine.activeSkill !== null && engine.state === 'PLAYING') {
+      this.drawSkillOverlay(ctx, w, h, engine);
     }
 
     // 9. Brief impact flash on game over crash
@@ -707,79 +716,124 @@ export class GameRenderer {
       return;
     }
 
-    // Building block
+    // Building block — clip near plane against BACK edge so it NEVER vanishes mid-crossing!
+    const zNear = Math.max(0.22, prop.z);
+    const zFar = prop.z + prop.depth;
+    if (zFar <= 0.22) return;
+
     const bxInner = prop.side * baseDist;
     const bxOuter = prop.side * (baseDist + prop.width);
     const leftX = Math.min(bxInner, bxOuter);
     const rightX = Math.max(bxInner, bxOuter);
 
-    const pFL = this.project(leftX, 0, prop.z);
-    const pFR = this.project(rightX, 0, prop.z);
-    const pTL = this.project(leftX, prop.height, prop.z);
-    const pTR = this.project(rightX, prop.height, prop.z);
-    const pBInnerBase = this.project(bxInner, 0, prop.z + prop.depth);
-    const pBInnerTop = this.project(bxInner, prop.height, prop.z + prop.depth);
-    if (!pFL.visible || !pFR.visible || !pTL.visible || !pTR.visible) return;
+    const pSideNearBase = this.project(bxInner, 0, zNear);
+    const pSideNearTop = this.project(bxInner, prop.height, zNear);
+    const pBInnerBase = this.project(bxInner, 0, zFar);
+    const pBInnerTop = this.project(bxInner, prop.height, zFar);
 
     ctx.save();
     ctx.globalAlpha = 1 - fog * 0.82;
 
     const shadeBody = cycle > 0.55 ? lerpColor(prop.color, '#1E293B', (cycle - 0.55) * 1.45) : prop.color;
     const shadeTrim = cycle > 0.55 ? lerpColor(prop.trimColor, '#0F172A', (cycle - 0.55) * 1.4) : prop.trimColor;
+    const shadeSideDark = lerpColor(shadeTrim, '#0F172A', 0.22);
 
-    if (pBInnerBase.visible && pBInnerTop.visible) {
-      const sideFace = prop.side === -1 ? pFR : pFL;
-      const sideTop = prop.side === -1 ? pTR : pTL;
-      ctx.fillStyle = shadeTrim;
+    // Road-facing side wall always draws smoothly from zNear -> zFar even while crossing the camera!
+    if (pSideNearBase.visible && pSideNearTop.visible && pBInnerBase.visible && pBInnerTop.visible) {
+      const sideGrad = ctx.createLinearGradient(pSideNearBase.sx, 0, pBInnerBase.sx, 0);
+      sideGrad.addColorStop(0, shadeTrim);
+      sideGrad.addColorStop(1, shadeSideDark);
+      ctx.fillStyle = sideGrad;
       ctx.beginPath();
-      ctx.moveTo(sideFace.sx, sideFace.sy);
+      ctx.moveTo(pSideNearBase.sx, pSideNearBase.sy);
       ctx.lineTo(pBInnerBase.sx, pBInnerBase.sy);
       ctx.lineTo(pBInnerTop.sx, pBInnerTop.sy);
-      ctx.lineTo(sideTop.sx, sideTop.sy);
+      ctx.lineTo(pSideNearTop.sx, pSideNearTop.sy);
       ctx.closePath();
       ctx.fill();
-    }
 
-    ctx.fillStyle = shadeBody;
-    ctx.beginPath();
-    ctx.moveTo(pFL.sx, pFL.sy);
-    ctx.lineTo(pFR.sx, pFR.sy);
-    ctx.lineTo(pTR.sx, pTR.sy);
-    ctx.lineTo(pTL.sx, pTL.sy);
-    ctx.closePath();
-    ctx.fill();
-
-    const bw = pFR.sx - pFL.sx;
-    const bh = pFL.sy - pTL.sy;
-    const parapetH = Math.max(2, bh * 0.08);
-    ctx.fillStyle = shadeTrim;
-    ctx.fillRect(pTL.sx - 1, pTL.sy, bw + 2, parapetH);
-
-    if (bw > 18 && bh > 24) {
+      // Subtle side-wall cornice & recessed window pilasters so passing buildings feel rich & grounded
       const winLit = cycle > 0.44;
-      const cols = prop.windowCols;
-      const rows = prop.windowRows;
-      const padX = bw * 0.14;
-      const padY = bh * 0.16;
-      const cellW = (bw - padX * 2) / cols;
-      const cellH = (bh - padY * 2) / rows;
-      for (let r = 0; r < rows; r++) {
-        for (let c = 0; c < cols; c++) {
-          const wx = pTL.sx + padX + c * cellW + cellW * 0.16;
-          const wy = pTL.sy + padY + r * cellH + cellH * 0.16;
-          const ww = cellW * 0.68;
-          const wh = cellH * 0.62;
-          const isWindowOn = winLit && Math.sin(prop.seed * 20 + r * 3 + c * 7) > -0.2;
-          ctx.fillStyle = isWindowOn ? '#FDE68A' : '#334155';
-          ctx.fillRect(wx, wy, ww, wh);
-          ctx.fillStyle = isWindowOn ? 'rgba(255,255,255,0.45)' : 'rgba(186,230,253,0.42)';
-          ctx.fillRect(wx, wy, ww, wh * 0.32);
+      const sideCols = 2;
+      for (let sc = 0; sc < sideCols; sc++) {
+        const z1 = prop.z + prop.depth * (0.2 + sc * 0.36);
+        const z2 = z1 + prop.depth * 0.19;
+        if (z2 <= 0.26) continue;
+        const cz1 = Math.max(0.24, z1);
+        const rows = Math.min(4, prop.windowRows);
+        for (let r = 0; r < rows; r++) {
+          const yBot = prop.height * (0.22 + (r / rows) * 0.6);
+          const yTop = yBot + (prop.height * 0.42) / rows;
+          const p1 = this.project(bxInner, yBot, cz1);
+          const p2 = this.project(bxInner, yBot, z2);
+          const p3 = this.project(bxInner, yTop, z2);
+          const p4 = this.project(bxInner, yTop, cz1);
+          if (!p1.visible || !p2.visible || !p3.visible || !p4.visible) continue;
+          const isOn = winLit && Math.sin(prop.seed * 17 + r * 5 + sc * 9) > -0.15;
+          ctx.fillStyle = isOn ? 'rgba(253, 230, 138, 0.85)' : 'rgba(15, 23, 42, 0.46)';
+          ctx.beginPath();
+          ctx.moveTo(p1.sx, p1.sy);
+          ctx.lineTo(p2.sx, p2.sy);
+          ctx.lineTo(p3.sx, p3.sy);
+          ctx.lineTo(p4.sx, p4.sy);
+          ctx.closePath();
+          ctx.fill();
         }
       }
+    }
 
-      const awningY = pFL.sy - bh * 0.22;
-      ctx.fillStyle = prop.seed > 0.5 ? '#DC2626' : '#0F766E';
-      ctx.fillRect(pFL.sx, awningY, bw, Math.max(3, bh * 0.055));
+    // Front facade renders cleanly while prop.z is in front of the near plane
+    if (prop.z > 0.22) {
+      const pFL = this.project(leftX, 0, prop.z);
+      const pFR = this.project(rightX, 0, prop.z);
+      const pTL = this.project(leftX, prop.height, prop.z);
+      const pTR = this.project(rightX, prop.height, prop.z);
+      if (pFL.visible && pFR.visible && pTL.visible && pTR.visible) {
+        const frontGrad = ctx.createLinearGradient(pFL.sx, pTL.sy, pFR.sx, pFL.sy);
+        frontGrad.addColorStop(0, shadeBody);
+        frontGrad.addColorStop(1, lerpColor(shadeBody, '#0F172A', 0.14));
+        ctx.fillStyle = frontGrad;
+        ctx.beginPath();
+        ctx.moveTo(pFL.sx, pFL.sy);
+        ctx.lineTo(pFR.sx, pFR.sy);
+        ctx.lineTo(pTR.sx, pTR.sy);
+        ctx.lineTo(pTL.sx, pTL.sy);
+        ctx.closePath();
+        ctx.fill();
+
+        const bw = pFR.sx - pFL.sx;
+        const bh = pFL.sy - pTL.sy;
+        const parapetH = Math.max(2, bh * 0.08);
+        ctx.fillStyle = shadeTrim;
+        ctx.fillRect(pTL.sx - 1, pTL.sy, bw + 2, parapetH);
+
+        if (bw > 18 && bh > 24) {
+          const winLit = cycle > 0.44;
+          const cols = prop.windowCols;
+          const rows = prop.windowRows;
+          const padX = bw * 0.14;
+          const padY = bh * 0.16;
+          const cellW = (bw - padX * 2) / cols;
+          const cellH = (bh - padY * 2) / rows;
+          for (let r = 0; r < rows; r++) {
+            for (let c = 0; c < cols; c++) {
+              const wx = pTL.sx + padX + c * cellW + cellW * 0.16;
+              const wy = pTL.sy + padY + r * cellH + cellH * 0.16;
+              const ww = cellW * 0.68;
+              const wh = cellH * 0.62;
+              const isWindowOn = winLit && Math.sin(prop.seed * 20 + r * 3 + c * 7) > -0.2;
+              ctx.fillStyle = isWindowOn ? '#FDE68A' : '#334155';
+              ctx.fillRect(wx, wy, ww, wh);
+              ctx.fillStyle = isWindowOn ? 'rgba(255,255,255,0.45)' : 'rgba(186,230,253,0.42)';
+              ctx.fillRect(wx, wy, ww, wh * 0.32);
+            }
+          }
+
+          const awningY = pFL.sy - bh * 0.22;
+          ctx.fillStyle = prop.seed > 0.5 ? '#DC2626' : '#0F766E';
+          ctx.fillRect(pFL.sx, awningY, bw, Math.max(3, bh * 0.055));
+        }
+      }
     }
 
     ctx.restore();
@@ -1627,6 +1681,53 @@ export class GameRenderer {
     ctx.ellipse(pGround.sx, pGround.sy + unit * 0.04, unit * 0.64 * shadowScale, unit * 0.2 * shadowScale, 0, 0, Math.PI * 2);
     ctx.fill();
 
+    // Front-facing standing idle pose on the title screen before Start Game is clicked
+    if (engine.state === 'TITLE_MENU') {
+      this.drawFrontFacingIdlePlayer(ctx, engine, pFeet.sx, pFeet.sy, unit, outfit, cycle);
+      ctx.restore();
+      return;
+    }
+
+    // Smooth front -> back spin-hop turnaround when launching from the title screen
+    const turnDur = 0.56;
+    const isTurning = engine.state === 'PLAYING' && engine.runTurnActive && engine.runTurnTimer < turnDur;
+    if (isTurning) {
+      const raw = Math.max(0, Math.min(1, engine.runTurnTimer / turnDur));
+      const eased = raw < 0.5 ? 2 * raw * raw : 1 - Math.pow(-2 * raw + 2, 2) / 2;
+      const spinCos = Math.cos(eased * Math.PI);
+      const hopY = Math.sin(raw * Math.PI) * unit * 0.28;
+
+      // Subtle motion-swoosh arc selling the snappy turnaround pivot
+      if (raw > 0.14 && raw < 0.86) {
+        const sAlpha = Math.sin(((raw - 0.14) / 0.72) * Math.PI) * 0.55;
+        ctx.save();
+        ctx.strokeStyle = `rgba(255, 251, 235, ${sAlpha.toFixed(2)})`;
+        ctx.lineWidth = Math.max(2, unit * 0.055);
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.ellipse(pFeet.sx, pFeet.sy - unit * 0.9 - hopY * 0.4, unit * 0.72, unit * 0.19, 0, Math.PI * 0.12, Math.PI * 0.88);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      if (raw < 0.5) {
+        const sx = Math.max(0.08, spinCos);
+        ctx.save();
+        ctx.translate(pFeet.sx, pFeet.sy - hopY);
+        ctx.scale(sx, 1 + Math.sin(raw * Math.PI) * 0.06);
+        this.drawFrontFacingIdlePlayer(ctx, engine, 0, 0, unit, outfit, cycle);
+        ctx.restore();
+        ctx.restore();
+        return;
+      }
+
+      // Past midpoint: open smoothly into the rear-view running stride!
+      const sxBack = Math.max(0.08, -spinCos);
+      ctx.translate(pFeet.sx, pFeet.sy - hopY);
+      ctx.scale(sxBack, 1 + Math.sin(raw * Math.PI) * 0.05);
+      ctx.translate(-pFeet.sx, -pFeet.sy);
+    }
+
     const isAirborne = !pl.isGrounded;
     const isSliding = pl.isSliding && !isAirborne;
     const isCrashed = engine.state === 'GAME_OVER';
@@ -1674,6 +1775,43 @@ export class GameRenderer {
       ctx.beginPath();
       ctx.arc(pFeet.sx, pFeet.sy - unit * (1.15 - slideBlend * 0.45), unit * (0.65 + pulse * 1.1), 0, Math.PI * 2);
       ctx.stroke();
+    }
+
+    // Active NITRO DASH blazing golden-orange flame aura around runner
+    if (engine.activeSkill === 'dash' && !isCrashed && engine.state === 'PLAYING') {
+      const cy = pFeet.sy - unit * (1.1 - slideBlend * 0.42);
+      const pulse = 1 + Math.sin(engine.time * 26) * 0.09;
+      const dashGrad = ctx.createRadialGradient(pFeet.sx, cy, unit * 0.25, pFeet.sx, cy, unit * 1.78 * pulse);
+      dashGrad.addColorStop(0, 'rgba(254, 240, 138, 0.72)');
+      dashGrad.addColorStop(0.45, 'rgba(251, 146, 60, 0.46)');
+      dashGrad.addColorStop(0.8, 'rgba(234, 88, 12, 0.16)');
+      dashGrad.addColorStop(1, 'rgba(234, 88, 12, 0)');
+      ctx.fillStyle = dashGrad;
+      ctx.beginPath();
+      ctx.arc(pFeet.sx, cy, unit * 1.78 * pulse, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = 'rgba(254, 240, 138, 0.85)';
+      ctx.lineWidth = Math.max(2.5, unit * 0.065);
+      ctx.beginPath();
+      ctx.ellipse(pFeet.sx, pFeet.sy - unit * 0.15, unit * 1.15 * pulse, unit * 0.26, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Active SLOW-MO rotating violet/cyan time-warp halo
+    if (engine.activeSkill === 'slowmo' && !isCrashed && engine.state === 'PLAYING') {
+      const cy = pFeet.sy - unit * (1.15 - slideBlend * 0.42);
+      ctx.save();
+      ctx.translate(pFeet.sx, cy);
+      ctx.rotate(engine.time * 2.1);
+      ctx.strokeStyle = 'rgba(196, 181, 253, 0.78)';
+      ctx.lineWidth = Math.max(2, unit * 0.055);
+      ctx.setLineDash([unit * 0.32, unit * 0.22]);
+      ctx.beginPath();
+      ctx.arc(0, 0, unit * 1.25, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
     }
 
     ctx.save();
@@ -1741,26 +1879,12 @@ export class GameRenderer {
         const kneeY = side === -1 ? -u * 0.36 : -u * 0.24;
         const footX = side === -1 ? -u * 0.2 : u * 0.68;
         const footY = side === -1 ? -u * 0.04 : -u * 0.06;
-
-        ctx.strokeStyle = side === -1 ? outfit.pantsLeft : outfit.pantsRight;
-        ctx.lineWidth = u * 0.24;
-        ctx.lineCap = 'round';
-        ctx.lineJoin = 'round';
-        ctx.beginPath();
-        ctx.moveTo(hipX, hipY);
-        ctx.quadraticCurveTo(kneeX, kneeY, footX, footY - u * 0.1);
-        ctx.stroke();
-
-        const shoeW = u * 0.27;
-        const shoeH = u * 0.17;
-        ctx.fillStyle = '#F8FAFC';
-        roundRect(ctx, footX - shoeW * 0.5, footY - shoeH * 0.85, shoeW, shoeH, u * 0.07);
-        ctx.fill();
-        ctx.fillStyle = outfit.shoeAccent;
-        ctx.fillRect(footX - shoeW * 0.44, footY - shoeH * 0.46, shoeW * 0.88, shoeH * 0.17);
-        ctx.fillStyle = '#0F172A';
-        roundRect(ctx, footX - shoeW * 0.5, footY - shoeH * 0.22, shoeW, shoeH * 0.24, u * 0.05);
-        ctx.fill();
+        const legCol = side === -1 ? outfit.pantsLeft : outfit.pantsRight;
+        this.draw3DCapsule(
+          ctx, hipX, hipY, kneeX, kneeY, footX, footY - u * 0.1,
+          u * 0.25, legCol, lerpColor(legCol, '#020617', 0.42), lerpColor(legCol, '#FFFFFF', 0.24)
+        );
+        this.draw3DSneaker(ctx, footX, footY, u * 0.29, u * 0.18, outfit.shoeAccent);
         return;
       }
 
@@ -1771,29 +1895,15 @@ export class GameRenderer {
         : Math.max(0, side === -1 ? swingVal : -swingVal) * u * 0.28;
       const footX = hipX + side * u * 0.02 + (isAirborne ? side * u * 0.04 : 0);
       const footY = -lift - (isAirborne ? u * 0.08 : 0);
-      const kneeOut = side * u * 0.04;
+      const kneeOut = side * u * 0.05;
+      const legCol = side === -1 ? outfit.pantsLeft : outfit.pantsRight;
 
-      ctx.strokeStyle = side === -1 ? outfit.pantsLeft : outfit.pantsRight;
-      ctx.lineWidth = u * 0.26;
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      ctx.beginPath();
-      ctx.moveTo(hipX, hipY);
-      ctx.quadraticCurveTo(hipX + kneeOut, (hipY + footY) * 0.52 - lift * 0.18, footX, footY - u * 0.14);
-      ctx.stroke();
+      this.draw3DCapsule(
+        ctx, hipX, hipY, hipX + kneeOut, (hipY + footY) * 0.52 - lift * 0.18, footX, footY - u * 0.14,
+        u * 0.27, legCol, lerpColor(legCol, '#020617', 0.42), lerpColor(legCol, '#FFFFFF', 0.24)
+      );
 
-      const shoeW = u * 0.28;
-      const shoeH = u * 0.18 + (lift / u) * u * 0.09;
-      ctx.fillStyle = '#F8FAFC';
-      roundRect(ctx, footX - shoeW * 0.5, footY - shoeH * 0.9, shoeW, shoeH, u * 0.07);
-      ctx.fill();
-
-      ctx.fillStyle = outfit.shoeAccent;
-      ctx.fillRect(footX - shoeW * 0.45, footY - shoeH * 0.48, shoeW * 0.9, shoeH * 0.18);
-
-      ctx.fillStyle = '#0F172A';
-      roundRect(ctx, footX - shoeW * 0.52, footY - shoeH * 0.24, shoeW * 1.04, shoeH * 0.28, u * 0.05);
-      ctx.fill();
+      this.draw3DSneaker(ctx, footX, footY, u * 0.3, u * 0.19 + (lift / u) * u * 0.08, outfit.shoeAccent);
     };
 
     if (legSwing > 0 || slideBlend > 0.1) {
@@ -1814,13 +1924,11 @@ export class GameRenderer {
 
       if (slideBlend > 0.1) {
         if (side === -1) {
-          // Left hand drops low toward the asphalt for natural balance!
           elbowX = shX - u * 0.22;
           elbowY = shY + u * 0.34;
           handX = elbowX - u * 0.14;
           handY = Math.min(-u * 0.12, elbowY + u * 0.26);
         } else {
-          // Right arm bends naturally upward/out for momentum balance
           elbowX = shX + u * 0.28;
           elbowY = shY + u * 0.08;
           handX = elbowX + u * 0.16;
@@ -1833,89 +1941,133 @@ export class GameRenderer {
         handY = isAirborne ? elbowY - u * 0.26 : elbowY + u * 0.18 - side * swing * u * 0.14;
       }
 
-      ctx.strokeStyle = outfit.hoodieShadow;
-      ctx.lineWidth = u * 0.23;
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      ctx.beginPath();
-      ctx.moveTo(shX, shY);
-      ctx.quadraticCurveTo(elbowX, elbowY, handX, handY);
-      ctx.stroke();
+      this.draw3DCapsule(
+        ctx, shX, shY, elbowX, elbowY, handX, handY,
+        u * 0.23, outfit.hoodieMain, outfit.hoodieShadow, outfit.hoodieLight
+      );
 
-      ctx.strokeStyle = outfit.hoodieMain;
-      ctx.lineWidth = u * 0.19;
-      ctx.beginPath();
-      ctx.moveTo(shX, shY);
-      ctx.quadraticCurveTo(elbowX, elbowY, handX, handY);
-      ctx.stroke();
-
+      // Rounded 3D cuff & skin-shaded fist sphere
       ctx.fillStyle = outfit.hoodieDark;
       ctx.beginPath();
-      ctx.arc(handX, handY - u * 0.02, u * 0.095, 0, Math.PI * 2);
+      ctx.arc(handX, handY - u * 0.02, u * 0.098, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.fillStyle = '#D99B72';
+      const handGrad = ctx.createRadialGradient(
+        handX - u * 0.028, handY + u * 0.015, u * 0.01,
+        handX, handY + u * 0.04, u * 0.095
+      );
+      handGrad.addColorStop(0, '#F6C7A3');
+      handGrad.addColorStop(0.6, '#D99B72');
+      handGrad.addColorStop(1, '#9E6240');
+      ctx.fillStyle = handGrad;
       ctx.beginPath();
-      ctx.arc(handX, handY + u * 0.04, u * 0.082, 0, Math.PI * 2);
+      ctx.arc(handX, handY + u * 0.04, u * 0.086, 0, Math.PI * 2);
       ctx.fill();
     };
 
     drawArm(-1, armSwing);
     drawArm(1, armSwing);
 
-    // TORSO: Selected Hoodie Variant (normal un-squashed proportions!)
-    const torsoW = u * 0.86;
-    const torsoH = u * (0.8 - slideBlend * 0.08);
+    // TORSO: Volumetric 3D Sculpted Hoodie with spherical key-light & ambient occlusion!
+    const torsoW = u * 0.88;
+    const torsoH = u * (0.81 - slideBlend * 0.08);
 
     ctx.fillStyle = outfit.hoodieShadow;
-    roundRect(ctx, -torsoW * 0.52, torsoTop, torsoW * 1.04, torsoH, u * 0.24);
+    roundRect(ctx, -torsoW * 0.52, torsoTop, torsoW * 1.04, torsoH, u * 0.25);
     ctx.fill();
 
-    const hoodieGrad = ctx.createLinearGradient(0, torsoTop, 0, torsoTop + torsoH);
-    hoodieGrad.addColorStop(0, outfit.hoodieLight);
-    hoodieGrad.addColorStop(0.55, outfit.hoodieMain);
+    const hoodieGrad = ctx.createRadialGradient(
+      -torsoW * 0.18, torsoTop + torsoH * 0.22, u * 0.06,
+      0, torsoTop + torsoH * 0.45, torsoW * 0.72
+    );
+    hoodieGrad.addColorStop(0, lerpColor(outfit.hoodieLight, '#FFFFFF', 0.22));
+    hoodieGrad.addColorStop(0.38, outfit.hoodieLight);
+    hoodieGrad.addColorStop(0.76, outfit.hoodieMain);
     hoodieGrad.addColorStop(1, outfit.hoodieDark);
     ctx.fillStyle = hoodieGrad;
-    roundRect(ctx, -torsoW * 0.48, torsoTop + u * 0.02, torsoW * 0.96, torsoH * 0.96, u * 0.22);
+    roundRect(ctx, -torsoW * 0.48, torsoTop + u * 0.02, torsoW * 0.96, torsoH * 0.96, u * 0.23);
     ctx.fill();
 
-    ctx.fillStyle = outfit.hoodieShadow;
+    // 3D cylindrical ribbed waist hem
+    const hemGrad = ctx.createLinearGradient(-torsoW * 0.46, 0, torsoW * 0.46, 0);
+    hemGrad.addColorStop(0, outfit.hoodieDark);
+    hemGrad.addColorStop(0.35, outfit.hoodieMain);
+    hemGrad.addColorStop(1, outfit.hoodieShadow);
+    ctx.fillStyle = hemGrad;
     roundRect(ctx, -torsoW * 0.46, torsoTop + torsoH - u * 0.13, torsoW * 0.92, u * 0.13, u * 0.06);
     ctx.fill();
 
+    // Subtle crisp upper rim highlight along shoulders
     ctx.strokeStyle = outfit.rimHighlight;
-    ctx.lineWidth = u * 0.045;
+    ctx.lineWidth = u * 0.05;
     ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.arc(0, torsoTop + u * 0.34, torsoW * 0.42, Math.PI * 1.15, Math.PI * 1.85);
+    ctx.arc(0, torsoTop + u * 0.34, torsoW * 0.43, Math.PI * 1.15, Math.PI * 1.85);
     ctx.stroke();
 
-    ctx.fillStyle = outfit.hoodieDark;
+    // Sculpted 3D hood volume resting behind neck with inner fold shadow
+    const hoodGrad = ctx.createRadialGradient(
+      -u * 0.08, torsoTop + u * 0.01, u * 0.03,
+      0, torsoTop + u * 0.08, u * 0.34
+    );
+    hoodGrad.addColorStop(0, outfit.hoodieMain);
+    hoodGrad.addColorStop(0.7, outfit.hoodieDark);
+    hoodGrad.addColorStop(1, outfit.hoodieShadow);
+    ctx.fillStyle = hoodGrad;
     ctx.beginPath();
-    ctx.ellipse(0, torsoTop + u * 0.06, u * 0.31, u * 0.16, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, torsoTop + u * 0.06, u * 0.33, u * 0.18, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // HEAD & DARK HAIR (true natural round proportions tucked low behind shoulders when sliding!)
+    // HEAD & 3D SCULPTED HAIR (spherical shading + layered hair volume!)
     const headY = torsoTop - u * (0.28 - slideBlend * 0.16);
-    const headR = u * 0.3;
+    const headR = u * 0.31;
 
-    ctx.fillStyle = '#D99B72';
-    ctx.beginPath();
-    ctx.arc(-headR * 0.92, headY + u * 0.02, u * 0.075, 0, Math.PI * 2);
-    ctx.arc(headR * 0.92, headY + u * 0.02, u * 0.075, 0, Math.PI * 2);
-    ctx.fill();
+    // Shaded ears
+    for (const es of [-1, 1] as const) {
+      const eg = ctx.createRadialGradient(
+        es * headR * 0.94 - u * 0.02, headY, u * 0.01,
+        es * headR * 0.94, headY + u * 0.02, u * 0.085
+      );
+      eg.addColorStop(0, '#F3C09A');
+      eg.addColorStop(1, '#A66A46');
+      ctx.fillStyle = eg;
+      ctx.beginPath();
+      ctx.arc(es * headR * 0.94, headY + u * 0.02, u * 0.078, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
-    ctx.fillStyle = '#C98A63';
-    ctx.fillRect(-u * 0.12, headY + headR * 0.55, u * 0.24, u * 0.18);
+    // Cylindrical shaded neck
+    const neckGrad = ctx.createLinearGradient(-u * 0.12, 0, u * 0.12, 0);
+    neckGrad.addColorStop(0, '#A66A46');
+    neckGrad.addColorStop(0.4, '#E0A47A');
+    neckGrad.addColorStop(1, '#985B38');
+    ctx.fillStyle = neckGrad;
+    ctx.fillRect(-u * 0.12, headY + headR * 0.52, u * 0.24, u * 0.2);
 
-    ctx.fillStyle = '#1E1B18';
+    // 3D sphere head base
+    const headGrad = ctx.createRadialGradient(
+      -headR * 0.28, headY - headR * 0.28, headR * 0.1,
+      0, headY, headR * 1.05
+    );
+    headGrad.addColorStop(0, '#3F3A36');
+    headGrad.addColorStop(0.5, '#1E1B18');
+    headGrad.addColorStop(1, '#090D16');
+    ctx.fillStyle = headGrad;
     ctx.beginPath();
     ctx.arc(0, headY, headR, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = '#111827';
+    // Layered 3D glossy hair volume
+    const hairGrad = ctx.createRadialGradient(
+      -headR * 0.26, headY - headR * 0.56, headR * 0.06,
+      0, headY - headR * 0.3, headR * 1.08
+    );
+    hairGrad.addColorStop(0, '#334155');
+    hairGrad.addColorStop(0.45, '#111827');
+    hairGrad.addColorStop(1, '#020617');
+    ctx.fillStyle = hairGrad;
     ctx.beginPath();
-    ctx.ellipse(0, headY - headR * 0.35, headR * 0.96, headR * 0.65, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, headY - headR * 0.35, headR * 0.98, headR * 0.66, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.beginPath();
     ctx.arc(-headR * 0.32, headY - headR * 0.85, headR * 0.36, 0, Math.PI * 2);
@@ -2064,15 +2216,17 @@ export class GameRenderer {
       ctx.fill();
     }
 
-    // BACKPACK (Outfit-matched canvas pack angled naturally on lowered back!)
+    // 3D VOLUMETRIC BACKPACK (real-time side gusset thickness shifts with player lane!)
     const packBounce = isAirborne ? -u * 0.06 : isSliding ? -u * 0.02 : Math.sin(phase - 0.65) * u * 0.035;
-    const packW = u * 0.62;
-    const packH = u * 0.64;
+    const packW = u * 0.63;
+    const packH = u * 0.66;
     const packX = -packW * 0.5;
-    const packY = torsoTop + u * 0.12 + packBounce;
+    const packY = torsoTop + u * 0.11 + packBounce;
+    const gussetDir = -Math.sign(pl.x || 0.2);
+    const gussetW = u * (0.09 + Math.abs(pl.x) * 0.06);
 
     ctx.strokeStyle = outfit.packDark;
-    ctx.lineWidth = u * 0.11;
+    ctx.lineWidth = u * 0.115;
     ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(-u * 0.28, torsoTop + u * 0.02);
@@ -2082,35 +2236,68 @@ export class GameRenderer {
     ctx.stroke();
 
     ctx.strokeStyle = outfit.strapColor;
-    ctx.lineWidth = u * 0.048;
+    ctx.lineWidth = u * 0.05;
     ctx.beginPath();
     ctx.arc(0, packY + u * 0.01, u * 0.12, Math.PI, 0);
     ctx.stroke();
 
-    ctx.fillStyle = outfit.bottleColor;
-    roundRect(ctx, packX + packW - u * 0.04, packY + u * 0.16, u * 0.13, u * 0.24, u * 0.04);
+    // Glossy 3D cylindrical water bottle in side mesh pocket
+    const bottleX = packX + packW - u * 0.04;
+    const bottleY = packY + u * 0.16;
+    const bGrad = ctx.createLinearGradient(bottleX, 0, bottleX + u * 0.14, 0);
+    bGrad.addColorStop(0, lerpColor(outfit.bottleColor, '#0F172A', 0.25));
+    bGrad.addColorStop(0.38, lerpColor(outfit.bottleColor, '#FFFFFF', 0.4));
+    bGrad.addColorStop(1, lerpColor(outfit.bottleColor, '#0F172A', 0.4));
+    ctx.fillStyle = bGrad;
+    roundRect(ctx, bottleX, bottleY, u * 0.135, u * 0.25, u * 0.045);
     ctx.fill();
     ctx.fillStyle = '#0F172A';
-    ctx.fillRect(packX + packW - u * 0.01, packY + u * 0.12, u * 0.08, u * 0.05);
+    ctx.fillRect(bottleX + u * 0.025, bottleY - u * 0.045, u * 0.085, u * 0.05);
 
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
-    roundRect(ctx, packX - u * 0.02, packY + u * 0.05, packW + u * 0.04, packH, u * 0.15);
+    // Ambient occlusion shadow cast onto the hoodie behind backpack
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.36)';
+    roundRect(ctx, packX - u * 0.03, packY + u * 0.06, packW + u * 0.06, packH + u * 0.02, u * 0.16);
     ctx.fill();
 
-    const packGrad = ctx.createLinearGradient(0, packY, 0, packY + packH);
-    packGrad.addColorStop(0, outfit.packLight);
-    packGrad.addColorStop(0.28, outfit.packMain);
+    // 3D extruded side gusset panel (shifts subtly as hero switches lanes!)
+    ctx.fillStyle = lerpColor(outfit.packDark, '#020617', 0.38);
+    if (gussetDir < 0) {
+      roundRect(ctx, packX - gussetW * 0.5, packY + u * 0.02, gussetW + u * 0.1, packH * 0.96, u * 0.12);
+    } else {
+      roundRect(ctx, packX + packW - u * 0.1 - gussetW * 0.5, packY + u * 0.02, gussetW + u * 0.1, packH * 0.96, u * 0.12);
+    }
+    ctx.fill();
+
+    // Main 3D rounded pack compartment
+    const packGrad = ctx.createRadialGradient(
+      packX + packW * 0.32, packY + packH * 0.24, u * 0.04,
+      packX + packW * 0.5, packY + packH * 0.55, packW * 0.85
+    );
+    packGrad.addColorStop(0, lerpColor(outfit.packLight, '#FFFFFF', 0.22));
+    packGrad.addColorStop(0.35, outfit.packLight);
+    packGrad.addColorStop(0.75, outfit.packMain);
     packGrad.addColorStop(1, outfit.packDark);
     ctx.fillStyle = packGrad;
-    roundRect(ctx, packX, packY, packW, packH, u * 0.14);
+    roundRect(ctx, packX, packY, packW, packH, u * 0.15);
     ctx.fill();
 
-    ctx.fillStyle = outfit.packMain;
-    roundRect(ctx, packX, packY, packW, packH * 0.38, u * 0.14);
+    // Top flap overhang drop shadow + curved bevel top flap
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.25)';
+    roundRect(ctx, packX + u * 0.02, packY + packH * 0.28, packW - u * 0.04, packH * 0.14, u * 0.08);
+    ctx.fill();
+    const flapGrad = ctx.createLinearGradient(0, packY, 0, packY + packH * 0.38);
+    flapGrad.addColorStop(0, lerpColor(outfit.packLight, '#FFFFFF', 0.26));
+    flapGrad.addColorStop(1, outfit.packMain);
+    ctx.fillStyle = flapGrad;
+    roundRect(ctx, packX, packY, packW, packH * 0.37, u * 0.15);
     ctx.fill();
 
-    ctx.fillStyle = outfit.packPocket;
-    roundRect(ctx, packX + packW * 0.12, packY + packH * 0.5, packW * 0.76, packH * 0.38, u * 0.08);
+    // Sculpted 3D lower pocket with top gloss edge
+    const pocketGrad = ctx.createLinearGradient(0, packY + packH * 0.48, 0, packY + packH * 0.88);
+    pocketGrad.addColorStop(0, lerpColor(outfit.packPocket, '#FFFFFF', 0.16));
+    pocketGrad.addColorStop(1, lerpColor(outfit.packPocket, '#020617', 0.32));
+    ctx.fillStyle = pocketGrad;
+    roundRect(ctx, packX + packW * 0.12, packY + packH * 0.49, packW * 0.76, packH * 0.39, u * 0.09);
     ctx.fill();
 
     ctx.fillStyle = outfit.strapColor;
@@ -2118,10 +2305,10 @@ export class GameRenderer {
     ctx.fillRect(packX + packW * 0.78 - u * 0.075, packY + packH * 0.22, u * 0.075, packH * 0.32);
 
     ctx.fillStyle = outfit.buckleColor;
-    ctx.fillRect(packX + packW * 0.21, packY + packH * 0.36, u * 0.095, u * 0.065);
-    ctx.fillRect(packX + packW * 0.78 - u * 0.085, packY + packH * 0.36, u * 0.095, u * 0.065);
+    ctx.fillRect(packX + packW * 0.21, packY + packH * 0.36, u * 0.095, u * 0.068);
+    ctx.fillRect(packX + packW * 0.78 - u * 0.085, packY + packH * 0.36, u * 0.095, u * 0.068);
 
-    ctx.fillStyle = 'rgba(248, 250, 252, 0.85)';
+    ctx.fillStyle = 'rgba(248, 250, 252, 0.9)';
     roundRect(ctx, -u * 0.12, packY + packH * 0.68, u * 0.24, u * 0.075, u * 0.03);
     ctx.fill();
 
@@ -2231,6 +2418,392 @@ export class GameRenderer {
     }
 
     ctx.restore();
+    ctx.restore();
+  }
+
+  private drawFrontFacingIdlePlayer(
+    ctx: CanvasRenderingContext2D,
+    engine: GameEngine,
+    cx: number,
+    cy: number,
+    u: number,
+    outfit: ReturnType<typeof getOutfitById>,
+    cycle: number
+  ): void {
+    const t = engine.time;
+    const breathe = Math.sin(t * 2.4) * u * 0.025;
+    const headBob = Math.sin(t * 2.4 + 0.4) * u * 0.015;
+    // Gentle friendly wave cycle (waves briefly every ~4.4 seconds)
+    const waveCycle = t % 4.4;
+    const isWaving = waveCycle < 1.3;
+    const waveLift = isWaving ? Math.sin((waveCycle / 1.3) * Math.PI) : 0;
+    const waveSwing = isWaving ? Math.sin(t * 14) * u * 0.1 : 0;
+    // Natural eye blink every ~3.6 seconds
+    const blinkCycle = t % 3.6;
+    const isBlinking = blinkCycle > 3.42;
+
+    if (cycle > 0.58) {
+      const aura = ctx.createRadialGradient(cx, cy - u * 1.1, u * 0.2, cx, cy - u * 1.1, u * 1.55);
+      aura.addColorStop(0, `rgba(253, 224, 71, ${(0.16 * cycle).toFixed(2)})`);
+      aura.addColorStop(1, 'rgba(253, 224, 71, 0)');
+      ctx.fillStyle = aura;
+      ctx.beginPath();
+      ctx.arc(cx, cy - u * 1.1, u * 1.55, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.save();
+    ctx.translate(cx, cy);
+
+    // Subtle backpack edges peeking behind shoulders
+    ctx.fillStyle = outfit.packDark;
+    roundRect(ctx, -u * 0.54, -u * 1.5 + breathe, u * 1.08, u * 0.64, u * 0.16);
+    ctx.fill();
+
+    // Standing athletic legs & crisp front-facing sneakers
+    for (const side of [-1, 1] as const) {
+      const hipX = side * u * 0.19;
+      const hipY = -u * 0.86 + breathe;
+      const footX = side * u * 0.23;
+      const footY = -u * 0.12;
+      const legCol = side === -1 ? outfit.pantsLeft : outfit.pantsRight;
+      this.draw3DCapsule(
+        ctx, hipX, hipY, (hipX + footX) * 0.5 + side * u * 0.02, (hipY + footY) * 0.5, footX, footY,
+        u * 0.27, legCol, lerpColor(legCol, '#020617', 0.42), lerpColor(legCol, '#FFFFFF', 0.26)
+      );
+      this.draw3DSneaker(ctx, footX + side * u * 0.03, u * 0.02, u * 0.31, u * 0.19, outfit.shoeAccent);
+    }
+
+    const torsoTop = -u * 1.62 + breathe;
+    const torsoW = u * 0.88;
+    const torsoH = u * 0.81;
+
+    // Left arm relaxed by side; Right arm relaxed or waving happily at the player!
+    const drawFrontArm = (side: -1 | 1) => {
+      const shX = side * u * 0.41;
+      const shY = torsoTop + u * 0.14;
+      let elbowX = shX + side * u * 0.16;
+      let elbowY = shY + u * 0.36;
+      let handX = elbowX + side * u * 0.02;
+      let handY = elbowY + u * 0.28;
+
+      if (side === 1 && waveLift > 0.02) {
+        elbowX = shX + u * (0.2 + 0.18 * waveLift);
+        elbowY = shY + u * (0.32 - 0.52 * waveLift);
+        handX = elbowX + u * 0.08 * waveLift + waveSwing;
+        handY = elbowY - u * 0.36 * waveLift;
+      }
+
+      this.draw3DCapsule(
+        ctx, shX, shY, elbowX, elbowY, handX, handY,
+        u * 0.23, outfit.hoodieMain, outfit.hoodieShadow, outfit.hoodieLight
+      );
+
+      // 3D cuff & radial-shaded hand sphere
+      ctx.fillStyle = outfit.hoodieDark;
+      ctx.beginPath();
+      ctx.arc(handX, handY + u * (side === 1 && waveLift > 0.2 ? 0.03 : -0.02), u * 0.098, 0, Math.PI * 2);
+      ctx.fill();
+      const hy = handY + u * (side === 1 && waveLift > 0.2 ? -0.04 : 0.04);
+      const hg = ctx.createRadialGradient(handX - u * 0.028, hy - u * 0.025, u * 0.01, handX, hy, u * 0.095);
+      hg.addColorStop(0, '#FBE0C6');
+      hg.addColorStop(0.55, '#E2A478');
+      hg.addColorStop(1, '#A0623E');
+      ctx.fillStyle = hg;
+      ctx.beginPath();
+      ctx.arc(handX, hy, u * 0.09, 0, Math.PI * 2);
+      ctx.fill();
+    };
+
+    drawFrontArm(-1);
+    drawFrontArm(1);
+
+    // Volumetric 3D Front Hoodie Torso (spherical key light + ribbed waist cylinder!)
+    ctx.fillStyle = outfit.hoodieShadow;
+    roundRect(ctx, -torsoW * 0.52, torsoTop, torsoW * 1.04, torsoH, u * 0.25);
+    ctx.fill();
+
+    const hoodieGrad = ctx.createRadialGradient(
+      -torsoW * 0.18, torsoTop + torsoH * 0.2, u * 0.06,
+      0, torsoTop + torsoH * 0.45, torsoW * 0.74
+    );
+    hoodieGrad.addColorStop(0, lerpColor(outfit.hoodieLight, '#FFFFFF', 0.26));
+    hoodieGrad.addColorStop(0.36, outfit.hoodieLight);
+    hoodieGrad.addColorStop(0.76, outfit.hoodieMain);
+    hoodieGrad.addColorStop(1, outfit.hoodieDark);
+    ctx.fillStyle = hoodieGrad;
+    roundRect(ctx, -torsoW * 0.48, torsoTop + u * 0.02, torsoW * 0.96, torsoH * 0.96, u * 0.23);
+    ctx.fill();
+
+    // Ribbed waist hem cylinder
+    const fHemGrad = ctx.createLinearGradient(-torsoW * 0.46, 0, torsoW * 0.46, 0);
+    fHemGrad.addColorStop(0, outfit.hoodieDark);
+    fHemGrad.addColorStop(0.35, outfit.hoodieMain);
+    fHemGrad.addColorStop(1, outfit.hoodieShadow);
+    ctx.fillStyle = fHemGrad;
+    roundRect(ctx, -torsoW * 0.46, torsoTop + torsoH - u * 0.13, torsoW * 0.92, u * 0.13, u * 0.06);
+    ctx.fill();
+
+    // 3D front kangaroo pocket with top lip bevel
+    const fPocketGrad = ctx.createLinearGradient(0, torsoTop + torsoH * 0.5, 0, torsoTop + torsoH * 0.8);
+    fPocketGrad.addColorStop(0, lerpColor(outfit.hoodieDark, '#0F172A', 0.2));
+    fPocketGrad.addColorStop(1, outfit.hoodieShadow);
+    ctx.fillStyle = fPocketGrad;
+    ctx.globalAlpha = 0.5;
+    roundRect(ctx, -torsoW * 0.3, torsoTop + torsoH * 0.52, torsoW * 0.6, torsoH * 0.28, u * 0.09);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+
+    // Backpack shoulder straps with 3D bevel highlight
+    for (const sSide of [-1, 1] as const) {
+      this.draw3DCapsule(
+        ctx, sSide * u * 0.28, torsoTop + u * 0.06, sSide * u * 0.31, torsoTop + u * 0.28, sSide * u * 0.34, torsoTop + u * 0.52,
+        u * 0.105, outfit.packMain, outfit.packDark, outfit.packLight
+      );
+    }
+
+    // 3D Hoodie collar & crisp white drawstrings
+    const collarGrad = ctx.createRadialGradient(-u * 0.08, torsoTop + u * 0.02, u * 0.02, 0, torsoTop + u * 0.06, u * 0.28);
+    collarGrad.addColorStop(0, outfit.hoodieMain);
+    collarGrad.addColorStop(1, outfit.hoodieShadow);
+    ctx.fillStyle = collarGrad;
+    ctx.beginPath();
+    ctx.ellipse(0, torsoTop + u * 0.05, u * 0.27, u * 0.13, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#F8FAFC';
+    ctx.lineWidth = Math.max(1.5, u * 0.028);
+    ctx.beginPath();
+    ctx.moveTo(-u * 0.08, torsoTop + u * 0.1);
+    ctx.lineTo(-u * 0.09, torsoTop + u * 0.34);
+    ctx.moveTo(u * 0.08, torsoTop + u * 0.1);
+    ctx.lineTo(u * 0.09, torsoTop + u * 0.34);
+    ctx.stroke();
+
+    // Optional Scarf wrapped neatly around neck (3D shaded front view)
+    if (engine.accessoryId === 'scarf') {
+      const wave1 = Math.sin(t * 5) * u * 0.04;
+      const neckY = torsoTop + u * 0.08;
+      this.draw3DCapsule(
+        ctx, u * 0.1, neckY + u * 0.04, u * 0.2 + wave1, neckY + u * 0.26, u * 0.16 + wave1 * 1.4, neckY + u * 0.44,
+        u * 0.115, '#DC2626', '#7F1D1D', '#F87171'
+      );
+      const scGrad = ctx.createLinearGradient(0, neckY - u * 0.06, 0, neckY + u * 0.1);
+      scGrad.addColorStop(0, '#F87171');
+      scGrad.addColorStop(0.5, '#DC2626');
+      scGrad.addColorStop(1, '#7F1D1D');
+      ctx.fillStyle = scGrad;
+      roundRect(ctx, -u * 0.35, neckY - u * 0.06, u * 0.7, u * 0.15, u * 0.075);
+      ctx.fill();
+      ctx.fillStyle = '#FACC15';
+      ctx.fillRect(-u * 0.28, neckY + u * 0.02, u * 0.56, u * 0.028);
+    }
+
+    // Neck & 3D Sphere-Shaded Friendly Face
+    const headY = torsoTop - u * 0.28 + headBob;
+    const headR = u * 0.32;
+
+    const fNeckGrad = ctx.createLinearGradient(-u * 0.12, 0, u * 0.12, 0);
+    fNeckGrad.addColorStop(0, '#A0623E');
+    fNeckGrad.addColorStop(0.42, '#E5A97E');
+    fNeckGrad.addColorStop(1, '#985B38');
+    ctx.fillStyle = fNeckGrad;
+    ctx.fillRect(-u * 0.12, headY + headR * 0.52, u * 0.24, u * 0.2);
+
+    // 3D Shaded Ears
+    for (const es of [-1, 1] as const) {
+      const eg = ctx.createRadialGradient(
+        es * headR * 0.94 - u * 0.02, headY, u * 0.01,
+        es * headR * 0.94, headY + u * 0.02, u * 0.088
+      );
+      eg.addColorStop(0, '#F7CCA6');
+      eg.addColorStop(1, '#A66A46');
+      ctx.fillStyle = eg;
+      ctx.beginPath();
+      ctx.arc(es * headR * 0.94, headY + u * 0.02, u * 0.078, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 3D Sphere Face with warm key light, subtle bounce light & soft chin terminator shadow
+    const faceGrad = ctx.createRadialGradient(
+      -headR * 0.28, headY - headR * 0.26, headR * 0.08,
+      0, headY + headR * 0.04, headR * 1.08
+    );
+    faceGrad.addColorStop(0, '#FFE4C7');
+    faceGrad.addColorStop(0.42, '#EEB486');
+    faceGrad.addColorStop(0.82, '#C8845B');
+    faceGrad.addColorStop(1, '#9D603D');
+    ctx.fillStyle = faceGrad;
+    ctx.beginPath();
+    ctx.arc(0, headY, headR, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Subtle rosy cheeks
+    ctx.fillStyle = 'rgba(244, 114, 182, 0.26)';
+    ctx.beginPath();
+    ctx.ellipse(-headR * 0.52, headY + headR * 0.2, u * 0.068, u * 0.04, 0, 0, Math.PI * 2);
+    ctx.ellipse(headR * 0.52, headY + headR * 0.2, u * 0.068, u * 0.04, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Subtle sculpted 3D nose button
+    ctx.fillStyle = 'rgba(154, 92, 56, 0.45)';
+    ctx.beginPath();
+    ctx.ellipse(u * 0.015, headY + headR * 0.11, u * 0.036, u * 0.024, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255, 240, 224, 0.65)';
+    ctx.beginPath();
+    ctx.arc(-u * 0.008, headY + headR * 0.09, u * 0.016, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Expressive glossy 3D eyes & natural blink
+    if (isBlinking) {
+      ctx.strokeStyle = '#1E1B18';
+      ctx.lineWidth = Math.max(1.8, u * 0.034);
+      ctx.lineCap = 'round';
+      for (const sx of [-1, 1] as const) {
+        const ex = sx * headR * 0.36;
+        ctx.beginPath();
+        ctx.moveTo(ex - u * 0.055, headY + u * 0.01);
+        ctx.lineTo(ex + u * 0.055, headY + u * 0.01);
+        ctx.stroke();
+      }
+    } else {
+      for (const sx of [-1, 1] as const) {
+        const ex = sx * headR * 0.36;
+        const ey = headY - u * 0.01;
+        // Sclera depth
+        ctx.fillStyle = '#FFFFFF';
+        ctx.beginPath();
+        ctx.ellipse(ex, ey, u * 0.062, u * 0.072, 0, 0, Math.PI * 2);
+        ctx.fill();
+        // Rich dark iris
+        ctx.fillStyle = '#0F172A';
+        ctx.beginPath();
+        ctx.ellipse(ex, ey + u * 0.005, u * 0.044, u * 0.054, 0, 0, Math.PI * 2);
+        ctx.fill();
+        // Dual specular catchlights
+        ctx.fillStyle = '#FFFFFF';
+        ctx.beginPath();
+        ctx.arc(ex - u * 0.016, ey - u * 0.016, u * 0.018, 0, Math.PI * 2);
+        ctx.arc(ex + u * 0.018, ey + u * 0.02, u * 0.009, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Eyebrows
+    ctx.strokeStyle = '#1E1B18';
+    ctx.lineWidth = Math.max(1.6, u * 0.028);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-headR * 0.5, headY - headR * 0.25);
+    ctx.quadraticCurveTo(-headR * 0.36, headY - headR * 0.32, -headR * 0.21, headY - headR * 0.26);
+    ctx.moveTo(headR * 0.21, headY - headR * 0.26);
+    ctx.quadraticCurveTo(headR * 0.36, headY - headR * 0.32, headR * 0.5, headY - headR * 0.25);
+    ctx.stroke();
+
+    // Cheerful confident smile
+    ctx.strokeStyle = '#7C2D12';
+    ctx.lineWidth = Math.max(1.7, u * 0.032);
+    ctx.beginPath();
+    ctx.arc(0, headY + headR * 0.2, headR * 0.26, Math.PI * 0.16, Math.PI * 0.84, false);
+    ctx.stroke();
+
+    // Layered 3D glossy dark hair framing forehead with sunlit rim sheen
+    const fHairGrad = ctx.createRadialGradient(
+      -headR * 0.3, headY - headR * 0.8, headR * 0.06,
+      0, headY - headR * 0.55, headR * 1.1
+    );
+    fHairGrad.addColorStop(0, '#475569');
+    fHairGrad.addColorStop(0.45, '#111827');
+    fHairGrad.addColorStop(1, '#020617');
+    ctx.fillStyle = fHairGrad;
+    ctx.beginPath();
+    ctx.ellipse(0, headY - headR * 0.56, headR * 0.99, headR * 0.48, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(-headR * 0.52, headY - headR * 0.72, headR * 0.33, 0, Math.PI * 2);
+    ctx.arc(-headR * 0.1, headY - headR * 0.9, headR * 0.37, 0, Math.PI * 2);
+    ctx.arc(headR * 0.34, headY - headR * 0.82, headR * 0.35, 0, Math.PI * 2);
+    ctx.arc(headR * 0.76, headY - headR * 0.48, headR * 0.25, 0, Math.PI * 2);
+    ctx.arc(-headR * 0.78, headY - headR * 0.45, headR * 0.25, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Front-facing equipped head accessories
+    if (engine.accessoryId === 'headband') {
+      ctx.fillStyle = '#DC2626';
+      roundRect(ctx, -headR * 1.02, headY - headR * 0.5, headR * 2.04, u * 0.125, u * 0.05);
+      ctx.fill();
+      ctx.fillStyle = '#F8FAFC';
+      ctx.fillRect(-headR * 0.98, headY - headR * 0.4, headR * 1.96, u * 0.03);
+    } else if (engine.accessoryId === 'cap') {
+      ctx.fillStyle = '#0F172A';
+      ctx.beginPath();
+      ctx.arc(0, headY - headR * 0.36, headR * 1.06, Math.PI, 0, false);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#1E293B';
+      roundRect(ctx, -headR * 0.76, headY - headR * 0.44, headR * 1.52, u * 0.14, u * 0.06);
+      ctx.fill();
+      ctx.fillStyle = '#FACC15';
+      roundRect(ctx, -headR * 0.66, headY - headR * 0.33, headR * 1.32, u * 0.032, u * 0.02);
+      ctx.fill();
+    } else if (engine.accessoryId === 'headphones') {
+      ctx.strokeStyle = '#0F172A';
+      ctx.lineWidth = u * 0.11;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(0, headY - headR * 0.06, headR * 1.08, Math.PI * 1.05, Math.PI * 1.95, false);
+      ctx.stroke();
+      ctx.strokeStyle = '#22D3EE';
+      ctx.lineWidth = u * 0.035;
+      ctx.beginPath();
+      ctx.arc(0, headY - headR * 0.06, headR * 1.14, Math.PI * 1.16, Math.PI * 1.84, false);
+      ctx.stroke();
+      for (const side of [-1, 1] as const) {
+        const cxCup = side * headR * 1.02;
+        ctx.fillStyle = '#0F172A';
+        roundRect(ctx, cxCup - u * 0.11, headY - u * 0.14, u * 0.22, u * 0.3, u * 0.08);
+        ctx.fill();
+        ctx.fillStyle = '#06B6D4';
+        roundRect(ctx, cxCup - u * 0.07, headY - u * 0.08, u * 0.14, u * 0.18, u * 0.05);
+        ctx.fill();
+      }
+    } else if (engine.accessoryId === 'crown') {
+      const cw = headR * 1.56;
+      const ch = u * 0.36;
+      const cyBase = headY - headR * 0.94;
+      ctx.fillStyle = '#B45309';
+      ctx.beginPath();
+      ctx.moveTo(-cw * 0.5, cyBase + ch * 0.1);
+      ctx.lineTo(-cw * 0.56, cyBase - ch * 0.65);
+      ctx.lineTo(-cw * 0.2, cyBase - ch * 0.2);
+      ctx.lineTo(0, cyBase - ch * 0.92);
+      ctx.lineTo(cw * 0.2, cyBase - ch * 0.2);
+      ctx.lineTo(cw * 0.56, cyBase - ch * 0.65);
+      ctx.lineTo(cw * 0.5, cyBase + ch * 0.1);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#FACC15';
+      ctx.beginPath();
+      ctx.moveTo(-cw * 0.45, cyBase + ch * 0.02);
+      ctx.lineTo(-cw * 0.5, cyBase - ch * 0.58);
+      ctx.lineTo(-cw * 0.18, cyBase - ch * 0.16);
+      ctx.lineTo(0, cyBase - ch * 0.84);
+      ctx.lineTo(cw * 0.18, cyBase - ch * 0.16);
+      ctx.lineTo(cw * 0.5, cyBase - ch * 0.58);
+      ctx.lineTo(cw * 0.45, cyBase + ch * 0.02);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#EF4444';
+      ctx.beginPath();
+      ctx.arc(0, cyBase - ch * 0.18, u * 0.048, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#38BDF8';
+      ctx.beginPath();
+      ctx.arc(-cw * 0.26, cyBase - ch * 0.12, u * 0.036, 0, Math.PI * 2);
+      ctx.arc(cw * 0.26, cyBase - ch * 0.12, u * 0.036, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
     ctx.restore();
   }
 
@@ -2355,5 +2928,154 @@ export class GameRenderer {
       }
     }
     ctx.restore();
+  }
+
+  private draw3DCapsule(
+    ctx: CanvasRenderingContext2D,
+    x1: number,
+    y1: number,
+    cx: number,
+    cy: number,
+    x2: number,
+    y2: number,
+    width: number,
+    mainColor: string,
+    shadowColor: string,
+    lightColor: string
+  ): void {
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    // Outer ambient-occlusion shadow cylinder
+    ctx.strokeStyle = shadowColor;
+    ctx.lineWidth = width * 1.08;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.quadraticCurveTo(cx, cy, x2, y2);
+    ctx.stroke();
+
+    // Main volumetric limb body
+    ctx.strokeStyle = mainColor;
+    ctx.lineWidth = width * 0.86;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.quadraticCurveTo(cx, cy, x2, y2);
+    ctx.stroke();
+
+    // Off-center specular rim highlight giving rounded cylindrical 3D depth
+    ctx.strokeStyle = lightColor;
+    ctx.globalAlpha = 0.55;
+    ctx.lineWidth = Math.max(1.5, width * 0.28);
+    ctx.beginPath();
+    ctx.moveTo(x1 - width * 0.16, y1 - width * 0.08);
+    ctx.quadraticCurveTo(cx - width * 0.16, cy - width * 0.08, x2 - width * 0.12, y2 - width * 0.06);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  private draw3DSneaker(
+    ctx: CanvasRenderingContext2D,
+    footX: number,
+    footY: number,
+    shoeW: number,
+    shoeH: number,
+    accentColor: string
+  ): void {
+    // Grounded upper body gradient for volumetric sculpted toe-box
+    const upperGrad = ctx.createRadialGradient(
+      footX - shoeW * 0.15, footY - shoeH * 0.65, shoeW * 0.05,
+      footX, footY - shoeH * 0.45, shoeW * 0.72
+    );
+    upperGrad.addColorStop(0, '#FFFFFF');
+    upperGrad.addColorStop(0.65, '#E2E8F0');
+    upperGrad.addColorStop(1, '#94A3B8');
+    ctx.fillStyle = upperGrad;
+    roundRect(ctx, footX - shoeW * 0.5, footY - shoeH * 0.92, shoeW, shoeH * 0.9, shoeW * 0.24);
+    ctx.fill();
+
+    // Crisp side racing stripe
+    ctx.fillStyle = accentColor;
+    roundRect(ctx, footX - shoeW * 0.44, footY - shoeH * 0.52, shoeW * 0.88, shoeH * 0.18, shoeH * 0.08);
+    ctx.fill();
+
+    // Specular glossy toe highlight
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
+    ctx.beginPath();
+    ctx.ellipse(footX - shoeW * 0.14, footY - shoeH * 0.72, shoeW * 0.16, shoeH * 0.1, -0.18, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Thick 3D bevelled rubber sole wedge
+    ctx.fillStyle = '#0F172A';
+    roundRect(ctx, footX - shoeW * 0.53, footY - shoeH * 0.26, shoeW * 1.06, shoeH * 0.28, shoeW * 0.18);
+    ctx.fill();
+  }
+
+  private drawShockwave(ctx: CanvasRenderingContext2D, engine: GameEngine): void {
+    const z = engine.shockwaveZ;
+    const alpha = engine.shockwaveAlpha;
+    const left = this.project(-WORLD.ROAD_HALF_WIDTH - 0.6, 0.12, z);
+    const right = this.project(WORLD.ROAD_HALF_WIDTH + 0.6, 0.12, z);
+    const topMid = this.project(0, 3.1, z);
+    if (!left || !right || !topMid) return;
+
+    const cx = (left.sx + right.sx) * 0.5;
+    const rx = Math.abs(right.sx - left.sx) * 0.52;
+    const ry = Math.max(12, Math.abs(left.sy - topMid.sy) * 0.55);
+
+    ctx.save();
+    // Sweeping ground beam across all 3 lanes
+    const band = ctx.createLinearGradient(0, left.sy - ry * 0.4, 0, left.sy + ry * 0.35);
+    band.addColorStop(0, `rgba(34, 211, 238, 0)`);
+    band.addColorStop(0.5, `rgba(34, 211, 238, ${(alpha * 0.55).toFixed(3)})`);
+    band.addColorStop(1, `rgba(253, 224, 71, 0)`);
+    ctx.fillStyle = band;
+    ctx.fillRect(left.sx - rx * 0.1, left.sy - ry * 0.4, rx * 2.2, ry * 0.75);
+
+    // Expanding arched sonic ring across the street
+    ctx.strokeStyle = `rgba(103, 232, 249, ${(alpha * 0.92).toFixed(3)})`;
+    ctx.lineWidth = Math.max(3, rx * 0.045);
+    ctx.beginPath();
+    ctx.ellipse(cx, left.sy, rx, ry, 0, Math.PI, Math.PI * 2);
+    ctx.stroke();
+
+    // Inner bright core arc
+    ctx.strokeStyle = `rgba(255, 255, 255, ${(alpha * 0.85).toFixed(3)})`;
+    ctx.lineWidth = Math.max(1.5, rx * 0.018);
+    ctx.beginPath();
+    ctx.ellipse(cx, left.sy, rx * 0.96, ry * 0.92, 0, Math.PI, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  private drawSkillOverlay(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    engine: GameEngine
+  ): void {
+    const cx = w * 0.5;
+    const cy = h * 0.5;
+    const outerR = Math.hypot(w, h) * 0.62;
+
+    if (engine.activeSkill === 'slowmo') {
+      const grad = ctx.createRadialGradient(cx, cy, Math.min(w, h) * 0.28, cx, cy, outerR);
+      grad.addColorStop(0, 'rgba(99, 102, 241, 0)');
+      grad.addColorStop(0.7, 'rgba(88, 28, 135, 0.16)');
+      grad.addColorStop(1, 'rgba(30, 27, 75, 0.48)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(-20, -20, w + 40, h + 40);
+    } else if (engine.activeSkill === 'dash') {
+      const grad = ctx.createRadialGradient(cx, cy, Math.min(w, h) * 0.34, cx, cy, outerR);
+      grad.addColorStop(0, 'rgba(251, 146, 60, 0)');
+      grad.addColorStop(0.72, 'rgba(251, 146, 60, 0.12)');
+      grad.addColorStop(1, 'rgba(234, 88, 12, 0.34)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(-20, -20, w + 40, h + 40);
+    } else if (engine.activeSkill === 'shockwave' && engine.shockwaveAlpha > 0.72) {
+      const flash = (engine.shockwaveAlpha - 0.72) / 0.28;
+      ctx.fillStyle = `rgba(165, 243, 252, ${(flash * 0.28).toFixed(3)})`;
+      ctx.fillRect(-20, -20, w + 40, h + 40);
+    }
   }
 }

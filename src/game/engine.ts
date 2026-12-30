@@ -50,6 +50,7 @@ import {
   PowerUp,
   PowerUpType,
   SceneryProp,
+  SkillId,
   SPEED_TIERS,
   Star,
   StartHint,
@@ -117,6 +118,15 @@ export class GameEngine {
   public magnetTimer: number = 0;
   public doubleTimer: number = 0;
   public hasShield: boolean = false;
+  public skillCharge: number = 0; // 0..100
+  public skillUsesLeft: number = WORLD.SKILL_MAX_USES_PER_RUN;
+  public activeSkill: SkillId | null = null;
+  public skillTimer: number = 0;
+  public skillMaxTimer: number = 0;
+  public selectedSkill: SkillId = 'dash';
+  public shockwaveZ: number = -10;
+  public shockwaveAlpha: number = 0;
+  private skillReadyPinged: boolean = false;
   public combo: number = 1;
   public comboTimer: number = 0;
   public nearMissCount: number = 0;
@@ -136,6 +146,9 @@ export class GameEngine {
   private lastBoostWave: number = -3;
   private lastRushHourWave: number = -5;
   private bestMarkerPassed: boolean = false;
+  public runTurnActive: boolean = false;
+  public runTurnTimer: number = 0;
+  private runTurnDustFired: boolean = false;
   private pendingSlideOnLand: boolean = false;
 
   private nextId = 1;
@@ -629,7 +642,11 @@ export class GameEngine {
     sound.setMusicBpm(106);
     sound.setMusicBiome('gully');
     sound.startMusic();
+    const startedFromTitle = this.state === 'TITLE_MENU';
     this.state = 'PLAYING';
+    this.runTurnActive = startedFromTitle;
+    this.runTurnTimer = 0;
+    this.runTurnDustFired = false;
     this.player = this.createInitialPlayer();
     this.obstacles = [];
     this.powerUps = [];
@@ -650,6 +667,14 @@ export class GameEngine {
     this.magnetTimer = 0;
     this.doubleTimer = 0;
     this.hasShield = false;
+    this.skillCharge = 0;
+    this.skillUsesLeft = WORLD.SKILL_MAX_USES_PER_RUN;
+    this.activeSkill = null;
+    this.skillTimer = 0;
+    this.skillMaxTimer = 0;
+    this.shockwaveZ = -10;
+    this.shockwaveAlpha = 0;
+    this.skillReadyPinged = false;
     this.combo = 1;
     this.comboTimer = 0;
     this.nearMissCount = 0;
@@ -701,6 +726,9 @@ export class GameEngine {
   public goToTitle(): void {
     sound.stopMusic();
     this.state = 'TITLE_MENU';
+    this.runTurnActive = false;
+    this.runTurnTimer = 0;
+    this.runTurnDustFired = false;
     this.player = this.createInitialPlayer();
     this.obstacles = [];
     this.powerUps = [];
@@ -721,6 +749,14 @@ export class GameEngine {
     this.magnetTimer = 0;
     this.doubleTimer = 0;
     this.hasShield = false;
+    this.skillCharge = 0;
+    this.skillUsesLeft = WORLD.SKILL_MAX_USES_PER_RUN;
+    this.activeSkill = null;
+    this.skillTimer = 0;
+    this.skillMaxTimer = 0;
+    this.shockwaveZ = -10;
+    this.shockwaveAlpha = 0;
+    this.skillReadyPinged = false;
     this.combo = 1;
     this.comboTimer = 0;
     this.biomeId = 'gully';
@@ -734,6 +770,85 @@ export class GameEngine {
     memes.cancel();
     this.startHint = null;
     this.emitHud(true);
+  }
+
+  public setSelectedSkill(id: SkillId): void {
+    this.selectedSkill = id;
+    this.emitHud(true);
+  }
+
+  public activateSkill(id?: SkillId): boolean {
+    if (this.state !== 'PLAYING') return false;
+    if (this.skillUsesLeft <= 0 || this.skillCharge < 100 || this.activeSkill !== null) return false;
+
+    const chosen: SkillId = id ?? this.selectedSkill;
+    this.selectedSkill = chosen;
+    this.activeSkill = chosen;
+    this.skillCharge = 0;
+    this.skillUsesLeft = Math.max(0, this.skillUsesLeft - 1);
+    this.skillReadyPinged = false;
+    sound.unlock();
+
+    if (chosen === 'dash') {
+      this.skillTimer = WORLD.SKILL_DASH_DURATION;
+      this.skillMaxTimer = WORLD.SKILL_DASH_DURATION;
+      this.player.invulnTimer = Math.max(this.player.invulnTimer, WORLD.SKILL_DASH_DURATION + 0.45);
+      this.player.boostTimer = Math.max(this.player.boostTimer, WORLD.SKILL_DASH_DURATION);
+      this.shakeTime = 0.22;
+      this.shakeIntensity = 7.5;
+      sound.playSkillDash();
+      haptics.boost();
+      this.spawnFloatingText(this.player.x, 2.85, WORLD.PLAYER_Z, 'NITRO DASH!', '#FB923C', 1.24);
+      this.spawnPowerUpBurst(this.player.x, Math.max(1.0, this.player.y + 1.0), WORLD.PLAYER_Z, '#FB923C');
+      this.spawnPowerUpBurst(this.player.x, Math.max(1.0, this.player.y + 1.0), WORLD.PLAYER_Z, '#FDE047');
+    } else if (chosen === 'shockwave') {
+      this.skillTimer = WORLD.SKILL_SHOCKWAVE_DURATION;
+      this.skillMaxTimer = WORLD.SKILL_SHOCKWAVE_DURATION;
+      this.shockwaveZ = WORLD.PLAYER_Z;
+      this.shockwaveAlpha = 1;
+      this.player.invulnTimer = Math.max(this.player.invulnTimer, 1.2);
+      this.hitStopTimer = 0.045;
+      this.shakeTime = 0.3;
+      this.shakeIntensity = 12;
+      sound.playSkillShockwave();
+      haptics.shieldBreak();
+      this.spawnFloatingText(this.player.x, 2.85, WORLD.PLAYER_Z, 'SHOCKWAVE!', '#22D3EE', 1.26);
+      this.spawnPowerUpBurst(this.player.x, Math.max(1.0, this.player.y + 1.0), WORLD.PLAYER_Z, '#22D3EE');
+      this.spawnPowerUpBurst(this.player.x, Math.max(1.0, this.player.y + 1.0), WORLD.PLAYER_Z, '#F8FAFC');
+    } else {
+      this.skillTimer = WORLD.SKILL_SLOWMO_DURATION;
+      this.skillMaxTimer = WORLD.SKILL_SLOWMO_DURATION;
+      this.shakeTime = 0.14;
+      this.shakeIntensity = 4;
+      sound.playSkillSlowMo();
+      haptics.boost();
+      this.spawnFloatingText(this.player.x, 2.85, WORLD.PLAYER_Z, 'SLOW-MO!', '#C4B5FD', 1.24);
+      this.spawnPowerUpBurst(this.player.x, Math.max(1.0, this.player.y + 1.0), WORLD.PLAYER_Z, '#A78BFA');
+    }
+
+    this.emitHud(true);
+    return true;
+  }
+
+  private chargeSkill(amount: number): void {
+    if (this.state !== 'PLAYING' || this.activeSkill !== null) return;
+    if (this.skillUsesLeft <= 0) return;
+    if (this.skillCharge >= 100) return;
+    this.skillCharge = Math.min(100, this.skillCharge + amount);
+    if (this.skillCharge >= 100 && !this.skillReadyPinged) {
+      this.skillReadyPinged = true;
+      sound.playSkillReady();
+      haptics.tap();
+      this.spawnFloatingText(
+        this.player.x,
+        Math.max(2.65, this.player.y + 2.3),
+        WORLD.PLAYER_Z,
+        'SKILL READY!',
+        '#FDE047',
+        1.08
+      );
+      this.emitHud(true);
+    }
   }
 
   public moveLeft(): void {
@@ -874,17 +989,13 @@ export class GameEngine {
     }
 
     if (this.state === 'TITLE_MENU') {
-      const idleSpeed = 8.2;
-      this.roadOffset = (this.roadOffset + idleSpeed * dt) % 10000;
-      this.player.runCycle += dt * 10.5;
-      this.player.x = Math.sin(this.time * 0.65) * 0.08;
-      this.player.tilt = Math.cos(this.time * 0.65) * 0.03;
-      this.advanceScenery(idleSpeed * dt);
-      this.dustTimer -= dt;
-      if (this.dustTimer <= 0) {
-        this.dustTimer = 0.28;
-        this.spawnRunDust(this.player.x);
-      }
+      this.player.x = 0;
+      this.player.targetLane = 0;
+      this.player.tilt = 0;
+      this.player.y = 0;
+      this.player.vy = 0;
+      this.player.isGrounded = true;
+      this.player.isSliding = false;
       this.updateParticles(dt);
       return;
     }
@@ -903,7 +1014,11 @@ export class GameEngine {
 
     // PLAYING state — Stepwise speed based strictly on distance milestones (100m, 200m, 500m, 1km, 2km, 5km, 10km)
     this.runElapsed += dt;
-    const boostBonus = this.player.boostTimer > 0 ? 9.5 : 0;
+    const isDash = this.activeSkill === 'dash';
+    const isSlowMo = this.activeSkill === 'slowmo';
+    const worldScale = isSlowMo ? 0.46 : 1;
+    const dashBonus = isDash ? 16.5 : 0;
+    const boostBonus = this.player.boostTimer > 0 && !isDash ? 9.5 : 0;
     const prevDist = this.distance;
     const targetSpeed = this.computeTargetSpeed(this.distance);
     this.speed += (targetSpeed - this.speed) * Math.min(1, dt * 1.9);
@@ -911,15 +1026,30 @@ export class GameEngine {
       0,
       Math.min(1, (this.speed - WORLD.BASE_SPEED) / (WORLD.MAX_SPEED - WORLD.BASE_SPEED))
     );
-    sound.setMusicBpm(104 + speedRatio * 28);
+    sound.setMusicBpm(isSlowMo ? 84 : isDash ? Math.min(138, 124 + speedRatio * 14) : 104 + speedRatio * 28);
 
-    const effectiveSpeed = this.speed + boostBonus;
+    // Smoothly turn around from front-facing idle pose into full running stride (0.56s)
+    let startRamp = 1;
+    if (this.runTurnActive) {
+      this.runTurnTimer += dt;
+      const turnProgress = Math.min(1, this.runTurnTimer / 0.56);
+      startRamp = 0.24 + 0.76 * (turnProgress * turnProgress * (3 - 2 * turnProgress));
+      if (!this.runTurnDustFired && turnProgress >= 0.52) {
+        this.runTurnDustFired = true;
+        this.spawnJumpPuff(this.player.x);
+      }
+      if (this.runTurnTimer >= 0.56) {
+        this.runTurnActive = false;
+      }
+    }
+
+    const effectiveSpeed = (this.speed + boostBonus + dashBonus) * startRamp * worldScale;
     const dz = effectiveSpeed * dt;
     this.roadOffset = (this.roadOffset + dz) % 10000;
 
     this.distance += dz * 0.55;
     const distDelta = this.distance - prevDist;
-    const scoreMult = this.doubleTimer > 0 ? 2 : 1;
+    const scoreMult = (this.doubleTimer > 0 ? 2 : 1) * (isSlowMo ? 2 : 1);
     this.bonusScore += distDelta * 2 * (scoreMult - 1);
     this.score = Math.floor(this.distance * 2 + this.bonusScore);
 
@@ -998,6 +1128,42 @@ export class GameEngine {
     if (this.player.invulnTimer > 0) this.player.invulnTimer = Math.max(0, this.player.invulnTimer - dt);
     if (this.player.boostTimer > 0) this.player.boostTimer = Math.max(0, this.player.boostTimer - dt);
     if (this.coinFlash > 0) this.coinFlash = Math.max(0, this.coinFlash - dt * 4);
+
+    // Special skill active timer, charging & expanding shockwave physics
+    if (this.activeSkill !== null) {
+      this.skillTimer -= dt;
+      if (this.activeSkill === 'dash' && Math.random() < 0.72) {
+        this.particles.push({
+          x: this.player.x + (Math.random() - 0.5) * 0.55,
+          y: Math.max(0.2, this.player.y + 0.4 + Math.random() * 1.15),
+          z: WORLD.PLAYER_Z + 0.45,
+          vx: (Math.random() - 0.5) * 1.4,
+          vy: 0.6 + Math.random() * 1.6,
+          vz: 4.5 + Math.random() * 2.5,
+          size: 0.16 + Math.random() * 0.14,
+          color: Math.random() < 0.5 ? '#FB923C' : '#FDE047',
+          life: 0,
+          maxLife: 0.28 + Math.random() * 0.12,
+          gravity: 1.5,
+          shape: 'spark',
+        });
+      }
+      if (this.activeSkill === 'shockwave') {
+        const progress = Math.max(0, Math.min(1, 1 - this.skillTimer / WORLD.SKILL_SHOCKWAVE_DURATION));
+        this.shockwaveZ = WORLD.PLAYER_Z + progress * WORLD.SKILL_SHOCKWAVE_RANGE;
+        this.shockwaveAlpha = Math.max(0, 1 - progress * 0.85);
+      }
+      if (this.skillTimer <= 0) {
+        this.activeSkill = null;
+        this.skillTimer = 0;
+        this.skillMaxTimer = 0;
+        this.shockwaveAlpha = 0;
+        this.shockwaveZ = -10;
+        this.emitHud(true);
+      }
+    } else {
+      this.chargeSkill(1.65 * dt);
+    }
 
     // Combo decay
     if (this.comboTimer > 0) {
@@ -1124,6 +1290,7 @@ export class GameEngine {
         this.shakeIntensity = 5;
         sound.playBoost();
         haptics.boost();
+        this.chargeSkill(4.5);
         const boostMeme = memes.playBoost();
         this.spawnFloatingText(this.player.x, 2.7, WORLD.PLAYER_Z, `${boostMeme.text} +60`, '#FDE047', 1.1);
         this.spawnBoostBurst(this.player.x);
@@ -1139,7 +1306,22 @@ export class GameEngine {
       }
 
       const prevZ = obs.z;
-      obs.z -= dz + obs.speedOffset * dt;
+      obs.z -= dz + obs.speedOffset * dt * worldScale;
+
+      // Shockwave sweeps all 3 lanes ahead and blasts obstacles into cyan/amber sparks
+      if (
+        this.activeSkill === 'shockwave' &&
+        obs.z >= WORLD.PLAYER_Z - 1.0 &&
+        obs.z <= this.shockwaveZ + 2.2
+      ) {
+        obs.shattered = true;
+        this.addScore(35);
+        const fxLane = obs.smoothX ?? obs.lane;
+        this.spawnPowerUpBurst(fxLane, Math.max(0.8, obs.height * 0.55), obs.z, '#22D3EE');
+        this.spawnPowerUpBurst(fxLane, Math.max(0.8, obs.height * 0.55), obs.z, '#FDE047');
+        this.spawnFloatingText(fxLane, Math.max(1.8, obs.height + 0.4), obs.z, 'BLAST +35', '#67E8F9', 0.92);
+        continue;
+      }
 
       // Oncoming horn cue so moving vehicles feel alive and telegraph fairly
       if (
@@ -1160,7 +1342,7 @@ export class GameEngine {
         obs.z <= obs.shiftStartZ - 6
       ) {
         const curX = obs.smoothX ?? obs.lane;
-        const shiftRate = 1 - Math.exp(-3.4 * dt);
+        const shiftRate = 1 - Math.exp(-3.4 * dt * worldScale);
         const nextX = curX + (obs.targetLane - curX) * shiftRate;
         obs.smoothX = Math.abs(obs.targetLane - nextX) < 0.015 ? obs.targetLane : nextX;
         if (obs.smoothX === obs.targetLane) {
@@ -1192,6 +1374,18 @@ export class GameEngine {
       }
 
       if (this.checkObstacleCollision(obs)) {
+        if (this.activeSkill === 'dash') {
+          obs.shattered = true;
+          this.addScore(40);
+          this.shakeTime = Math.max(this.shakeTime, 0.12);
+          this.shakeIntensity = Math.max(this.shakeIntensity, 6.5);
+          haptics.tap();
+          const fxLane = obs.smoothX ?? obs.lane;
+          this.spawnPowerUpBurst(fxLane, Math.max(0.8, obs.height * 0.55), obs.z, '#FB923C');
+          this.spawnPowerUpBurst(fxLane, Math.max(0.8, obs.height * 0.55), obs.z, '#FDE047');
+          this.spawnFloatingText(fxLane, Math.max(1.9, obs.height + 0.5), obs.z, 'SMASH +40', '#FDE047', 0.96);
+          continue;
+        }
         if (this.player.invulnTimer > 0) {
           continue;
         }
@@ -1245,7 +1439,11 @@ export class GameEngine {
       }
       coin.z -= dz;
 
-      if (this.magnetTimer > 0 && coin.z < WORLD.PLAYER_Z + 17 && coin.z > WORLD.PLAYER_Z - 1.5) {
+      if (
+        (this.magnetTimer > 0 || this.activeSkill === 'dash') &&
+        coin.z < WORLD.PLAYER_Z + (this.magnetTimer > 0 ? 17 : 12) &&
+        coin.z > WORLD.PLAYER_Z - 1.5
+      ) {
         const pull = 1 - Math.exp(-13 * dt);
         coin.x += (this.player.x - coin.x) * pull;
         coin.y += (this.player.y + (this.player.isSliding ? 0.55 : 1.05) - coin.y) * pull;
@@ -1259,10 +1457,11 @@ export class GameEngine {
         this.addScore(15);
         sound.playCoin();
         haptics.coin();
+        this.chargeSkill(2.0);
         this.spawnCoinBurst(coin.x, coin.y, coin.z);
         this.checkLiveAchievements(true);
-        if (this.doubleTimer > 0) {
-          this.spawnFloatingText(coin.x, coin.y + 0.5, coin.z, '+30', '#4ADE80', 0.85);
+        if (this.doubleTimer > 0 || this.activeSkill === 'slowmo') {
+          this.spawnFloatingText(coin.x, coin.y + 0.5, coin.z, this.doubleTimer > 0 && this.activeSkill === 'slowmo' ? '+60' : '+30', '#4ADE80', 0.85);
         }
       }
     }
@@ -1288,6 +1487,7 @@ export class GameEngine {
     const pts = 50 * this.combo;
     this.addScore(pts);
     sound.playNearMiss(this.combo);
+    this.chargeSkill(5.0);
     this.checkLiveAchievements(true);
     let text = `${label} +${pts}`;
     if (this.combo >= 3) {
@@ -1346,7 +1546,7 @@ export class GameEngine {
       prop.z -= dz;
       if (prop.z > farthestZ) farthestZ = prop.z;
     }
-    this.scenery = this.scenery.filter((p) => p.z > -6);
+    this.scenery = this.scenery.filter((p) => p.z + (p.kind === 'building' ? p.depth : 1.5) > -2.5);
     while (farthestZ < WORLD.SPAWN_Z + 8) {
       farthestZ += 11;
       this.spawnSceneryPair(farthestZ);
@@ -1984,6 +2184,16 @@ export class GameEngine {
         doubleTime: this.doubleTimer,
         doubleMax: WORLD.DOUBLE_DURATION,
         hasShield: this.hasShield,
+      },
+      skills: {
+        charge: Math.round(this.skillCharge),
+        ready: this.skillUsesLeft > 0 && this.skillCharge >= 100 && this.activeSkill === null,
+        activeSkill: this.activeSkill,
+        activeTime: Math.max(0, this.skillTimer),
+        activeMax: this.skillMaxTimer,
+        selectedSkill: this.selectedSkill,
+        usesLeft: this.skillUsesLeft,
+        maxUses: WORLD.SKILL_MAX_USES_PER_RUN,
       },
       timeMode: this.timeMode,
       biomeId: this.biomeId,
