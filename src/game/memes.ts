@@ -253,9 +253,9 @@ class MemeEngine {
     }
   }
 
-  public play(line: MemeLine, force = false, cooldownMs = 3600): void {
-    this.emitCaption(line);
-    if (!this.enabled || sound.isMuted()) return;
+  public play(line: MemeLine, force = false, cooldownMs = 3600, showCaption = false): void {
+    const sfxVol = sound.getSfxVolume();
+    if (!this.enabled || sound.isMuted() || sfxVol <= 0.001) return;
     if (typeof Audio === 'undefined') return;
 
     const now = performance.now();
@@ -264,6 +264,9 @@ class MemeEngine {
       return;
     }
     this.lastPlayedAt = now;
+    if (showCaption) {
+      this.emitCaption(line);
+    }
 
     if (force) {
       this.stopActiveAudio();
@@ -272,7 +275,7 @@ class MemeEngine {
     try {
       const audio = this.getAudioElement(line.clip);
       audio.currentTime = 0;
-      const targetVol = line.volume ?? 0.78;
+      const targetVol = Math.max(0, Math.min(1, (line.volume ?? 0.78) * sfxVol));
       audio.volume = targetVol;
       this.activeAudio = audio;
 
@@ -346,7 +349,7 @@ class MemeEngine {
       category = 'crash_general';
     }
     const line = this.pickFresh(pool, category);
-    this.play(line, true, 0);
+    this.play(line, true, 0, false);
     return line;
   }
 
@@ -360,7 +363,7 @@ class MemeEngine {
     }
     this.gameOverTimer = window.setTimeout(() => {
       this.gameOverTimer = null;
-      this.play(line, true, 0);
+      this.play(line, true, 0, false);
     }, 1150);
     return line;
   }
@@ -369,42 +372,42 @@ class MemeEngine {
     const pool = isNewBest ? NEW_BEST_MEMES : GAME_OVER_MEMES;
     const line = this.pickFresh(pool, isNewBest ? 'gameover_best' : 'gameover') ?? this.lastGameOverLine;
     this.lastGameOverLine = line;
-    this.play(line, true, 0);
+    this.play(line, true, 0, false);
   }
 
   public playBoost(): MemeLine {
     const line = this.pickFresh(BOOST_MEMES, 'boost');
-    this.play(line, false, 4200);
+    this.play(line, false, 4200, false);
     return line;
   }
 
   public playShieldSave(): MemeLine {
     const line = this.pickFresh(SHIELD_MEMES, 'shield');
-    this.play(line, true, 1400);
+    this.play(line, true, 1400, false);
     return line;
   }
 
   public playCombo(): MemeLine {
     const line = this.pickFresh(COMBO_MEMES, 'combo');
-    this.play(line, false, 5200);
+    this.play(line, false, 5200, false);
     return line;
   }
 
   public playMilestone(): MemeLine {
     const line = this.pickFresh(MILESTONE_MEMES, 'milestone');
-    this.play(line, false, 3500);
+    this.play(line, false, 3500, false);
     return line;
   }
 
   public playBiome(biome: Exclude<BiomeId, 'gully'>): MemeLine {
     const line = BIOME_MEMES[biome];
-    this.play(line, false, 2400);
+    this.play(line, false, 2400, false);
     return line;
   }
 
   public playNewRecord(): MemeLine {
     const line = this.pickFresh(NEW_RECORD_MEMES, 'record');
-    this.play(line, true, 1400);
+    this.play(line, true, 1400, true);
     return line;
   }
 }

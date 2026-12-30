@@ -8,6 +8,7 @@ import {
   Coins,
   Flame,
   Gift,
+  Heart,
   HelpCircle,
   Home,
   LogOut,
@@ -17,6 +18,7 @@ import {
   Pause,
   Play,
   RotateCcw,
+  Settings,
   Shield,
   Shirt,
   Trophy,
@@ -27,9 +29,11 @@ import {
   Zap,
 } from 'lucide-react';
 import { AchievementsModal } from './components/AchievementsModal';
+import { AudioSliders } from './components/AudioSliders';
 import { CustomizeModal } from './components/CustomizeModal';
 import { DailyCheckInModal } from './components/DailyCheckInModal';
 import { ExitConfirmModal, ExitConfirmMode } from './components/ExitConfirmModal';
+import { SettingsModal } from './components/SettingsModal';
 import { GameEngine } from './game/engine';
 import { haptics } from './game/haptics';
 import { memes } from './game/memes';
@@ -37,10 +41,10 @@ import { GameRenderer } from './game/renderer';
 import { sound } from './game/sound';
 import {
   AccessoryId,
-  BIOMES,
   DailyReward,
   HudSnapshot,
   OutfitId,
+  SCENARIOS,
   SkillId,
   SKILLS,
   TimeMode,
@@ -55,6 +59,9 @@ const INITIAL_HUD: HudSnapshot = {
   bestScore: 0,
   bestDistance: 0,
   totalCoins: 0,
+  canRevive: false,
+  revivedThisRun: false,
+  reviveCost: WORLD.REVIVE_COST,
   isNewBest: false,
   speedPct: 0,
   crashReason: null,
@@ -80,6 +87,7 @@ const INITIAL_HUD: HudSnapshot = {
   },
   timeMode: 'auto',
   biomeId: 'gully',
+  scenarioId: 'village',
   outfitId: 'orange',
   accessoryId: 'none',
   milestoneBanner: null,
@@ -129,12 +137,15 @@ export default function App() {
 
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [muted, setMuted] = useState(false);
-  const [musicMuted, setMusicMuted] = useState(false);
+  const [musicMuted, setMusicMuted] = useState(() => sound.isMusicMuted());
+  const [musicVolume, setMusicVolume] = useState(() => sound.getMusicVolume());
+  const [sfxVolume, setSfxVolume] = useState(() => sound.getSfxVolume());
   const [activeControl, setActiveControl] = useState<ActiveControl>(null);
   const [showGuide, setShowGuide] = useState(false);
   const [showCustomize, setShowCustomize] = useState(false);
   const [showDailyModal, setShowDailyModal] = useState(false);
   const [showAchievements, setShowAchievements] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
   const [exitConfirmMode, setExitConfirmMode] = useState<ExitConfirmMode | null>(null);
   const [hasExited, setHasExited] = useState(false);
   const [justClaimedReward, setJustClaimedReward] = useState<DailyReward | null>(null);
@@ -142,6 +153,7 @@ export default function App() {
   const dailyPausedGameRef = useRef(false);
   const achievementsPausedGameRef = useRef(false);
   const exitPausedGameRef = useRef(false);
+  const isExitingRef = useRef(false);
   const hasAutoPromptedRef = useRef(false);
 
   const flashControl = useCallback((control: Exclude<ActiveControl, null>) => {
@@ -183,13 +195,20 @@ export default function App() {
     setShowGuide(false);
     setShowDailyModal(false);
     setShowAchievements(false);
+    setShowSettings(false);
     engineRef.current?.startGame();
+  }, []);
+
+  const handleRevive = useCallback(() => {
+    haptics.tap();
+    engineRef.current?.reviveRun();
   }, []);
 
   const handleGoToTitle = useCallback(() => {
     setShowGuide(false);
     setShowCustomize(false);
     setShowAchievements(false);
+    setShowSettings(false);
     setExitConfirmMode(null);
     dailyPausedGameRef.current = false;
     guidePausedGameRef.current = false;
@@ -236,6 +255,7 @@ export default function App() {
       return;
     }
     sound.stopMusic();
+    sound.stopAmbience();
     memes.cancel();
     setShowGuide(false);
     setShowCustomize(false);
@@ -247,16 +267,48 @@ export default function App() {
     achievementsPausedGameRef.current = false;
     exitPausedGameRef.current = false;
     engineRef.current?.goToTitle();
-    setHasExited(true);
-    try {
-      window.close();
-    } catch {
-      // Browsers may block closing tabs not opened via script; fallback screen is shown.
+
+    // Never close the tab — navigate cleanly back to the page the user came from.
+    isExitingRef.current = true;
+    const hadGuard = Boolean(window.history.state?.gullyDashGuard);
+    const stepsBack = hadGuard ? -2 : -1;
+    const canGoBack = window.history.length > (hadGuard ? 2 : 1);
+
+    if (canGoBack) {
+      try {
+        window.history.go(stepsBack);
+      } catch {
+        // Fallback screen shown below if history navigation is restricted.
+      }
+      // If the browser stays on this page (e.g., sandboxed iframe), show the return screen.
+      window.setTimeout(() => {
+        if (isExitingRef.current) {
+          setHasExited(true);
+        }
+      }, 300);
+      return;
     }
+
+    // No prior history entry: return to referrer page if available, else show in-tab screen.
+    const ref = document.referrer;
+    if (ref && ref !== window.location.href) {
+      try {
+        const refUrl = new URL(ref);
+        if (refUrl.protocol === 'http:' || refUrl.protocol === 'https:') {
+          window.location.href = ref;
+          return;
+        }
+      } catch {
+        // Invalid referrer URL; fall back cleanly.
+      }
+    }
+
+    setHasExited(true);
   }, [exitConfirmMode, handleGoToTitle]);
 
   const handleRejoinGame = useCallback(() => {
     haptics.tap();
+    isExitingRef.current = false;
     setHasExited(false);
     setExitConfirmMode(null);
     engineRef.current?.goToTitle();
@@ -297,6 +349,45 @@ export default function App() {
   const handleToggleMusic = useCallback(() => {
     const next = sound.toggleMusic();
     setMusicMuted(next);
+    setMusicVolume(sound.getMusicVolume());
+  }, []);
+
+  const handleMusicVolumeChange = useCallback((value: number) => {
+    const clamped = sound.setMusicVolume(value);
+    setMusicVolume(clamped);
+    setMusicMuted(sound.isMusicMuted());
+    if (clamped > 0 && muted) {
+      sound.toggleMute();
+      setMuted(false);
+    }
+  }, [muted]);
+
+  const handleSfxVolumeChange = useCallback((value: number) => {
+    const clamped = sound.setSfxVolume(value);
+    setSfxVolume(clamped);
+    if (clamped <= 0.001) {
+      memes.cancel();
+    } else if (muted) {
+      sound.toggleMute();
+      setMuted(false);
+    }
+  }, [muted]);
+
+  const handleSfxPreview = useCallback(() => {
+    sound.unlock();
+    sound.playCoin();
+  }, []);
+
+  const handleOpenSettings = useCallback(() => {
+    setShowCustomize(false);
+    setShowGuide(false);
+    setShowDailyModal(false);
+    setShowAchievements(false);
+    setShowSettings(true);
+  }, []);
+
+  const handleCloseSettings = useCallback(() => {
+    setShowSettings(false);
   }, []);
 
   const handleToggleMemes = useCallback(() => {
@@ -430,9 +521,10 @@ export default function App() {
     rendererRef.current = renderer;
 
     const handleResize = () => {
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const w = window.innerWidth;
       const h = window.innerHeight;
+      if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
       canvas.width = Math.floor(w * dpr);
       canvas.height = Math.floor(h * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -446,7 +538,8 @@ export default function App() {
     let lastTime = performance.now();
 
     const frame = (now: number) => {
-      const dt = (now - lastTime) / 1000;
+      const rawDt = (now - lastTime) / 1000;
+      const dt = Number.isFinite(rawDt) ? Math.max(0, Math.min(0.1, rawDt)) : 0;
       lastTime = now;
       engine.update(dt);
       renderer.render(ctx, engine);
@@ -459,6 +552,7 @@ export default function App() {
       window.cancelAnimationFrame(rafId);
       window.removeEventListener('resize', handleResize);
       sound.stopMusic();
+      sound.stopAmbience();
       memes.cancel();
       if (autoOpenTimer !== null) {
         window.clearTimeout(autoOpenTimer);
@@ -476,6 +570,7 @@ export default function App() {
     if (!isRunActive) return;
 
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (isExitingRef.current) return;
       e.preventDefault();
       e.returnValue = '';
     };
@@ -491,11 +586,13 @@ export default function App() {
     showCustomize,
     showAchievements,
     showGuide,
+    showSettings,
     handleCancelExit,
     handleCloseDaily,
     handleCloseCustomize,
     handleCloseAchievements,
     handleCloseGuide,
+    handleCloseSettings,
     handleRequestExitGame,
     handleRequestQuitRun,
   });
@@ -507,11 +604,13 @@ export default function App() {
     showCustomize,
     showAchievements,
     showGuide,
+    showSettings,
     handleCancelExit,
     handleCloseDaily,
     handleCloseCustomize,
     handleCloseAchievements,
     handleCloseGuide,
+    handleCloseSettings,
     handleRequestExitGame,
     handleRequestQuitRun,
   };
@@ -527,7 +626,7 @@ export default function App() {
 
     const onPopState = () => {
       const ctx = exitGuardStateRef.current;
-      if (ctx.hasExited) return;
+      if (ctx.hasExited || isExitingRef.current) return;
 
       try {
         window.history.pushState({ gullyDashGuard: true }, '');
@@ -537,6 +636,10 @@ export default function App() {
 
       if (ctx.exitConfirmMode) {
         ctx.handleCancelExit();
+        return;
+      }
+      if (ctx.showSettings) {
+        ctx.handleCloseSettings();
         return;
       }
       if (ctx.showDailyModal) {
@@ -621,6 +724,13 @@ export default function App() {
         return;
       }
 
+      if (showSettings) {
+        if (key === 'Escape') {
+          handleCloseSettings();
+        }
+        return;
+      }
+
       if (showGuide) {
         if (key === 'Escape' || key === 'Enter' || key === ' ') {
           handleCloseGuide();
@@ -680,7 +790,7 @@ export default function App() {
 
     window.addEventListener('keydown', onKeyDown, { passive: false });
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [exitConfirmMode, handleActivateSkill, handleCancelExit, handleClaimDaily, handleCloseAchievements, handleCloseCustomize, handleCloseDaily, handleCloseGuide, handleRejoinGame, handleRequestExitGame, handleToggleMute, hasExited, hud.streak.canClaimToday, showAchievements, showCustomize, showDailyModal, showGuide, triggerJump, triggerLeft, triggerRight, triggerSlide]);
+  }, [exitConfirmMode, handleActivateSkill, handleCancelExit, handleClaimDaily, handleCloseAchievements, handleCloseCustomize, handleCloseDaily, handleCloseGuide, handleCloseSettings, handleRejoinGame, handleRequestExitGame, handleToggleMute, hasExited, hud.streak.canClaimToday, showAchievements, showCustomize, showDailyModal, showGuide, showSettings, triggerJump, triggerLeft, triggerRight, triggerSlide]);
 
   const onCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (engineRef.current?.state !== 'PLAYING') return;
@@ -713,31 +823,60 @@ export default function App() {
     swipeStartRef.current = null;
   };
 
-  const obstacleLabel =
-    hud.crashReason === 'barrier_low'
-      ? 'Road barrier hit'
-      : hud.crashReason === 'drum_low'
-        ? 'Hazard drums hit'
-        : hud.crashReason === 'crate_tall'
-          ? 'Cargo crate hit'
-          : hud.crashReason === 'cart_tall'
-            ? 'Street stall hit'
-            : hud.crashReason === 'auto_rickshaw'
-              ? 'Auto-rickshaw hit'
-              : hud.crashReason === 'auto_moving'
-                ? 'Moving auto hit'
-              : hud.crashReason === 'chai_stall'
-                ? 'Chai stall hit'
-                : hud.crashReason === 'van_moving'
-                  ? 'Moving van hit'
-                  : hud.crashReason === 'sign_high'
-                    ? 'Overhead sign hit'
-                    : hud.crashReason === 'awning_high'
-                      ? 'Overhead arch hit'
-                      : 'Obstacle hit';
+  const obstacleLabel = (() => {
+    const r = hud.crashReason;
+    const s = hud.scenarioId;
+    if (s === 'village') {
+      if (r === 'barrier_low') return 'Wood fence hit';
+      if (r === 'drum_low') return 'Clay pots hit';
+      if (r === 'crate_tall') return 'Hay stack hit';
+      if (r === 'cart_tall' || r === 'chai_stall' || r === 'auto_rickshaw') return 'Bullock cart hit';
+      if (r === 'van_moving') return 'Tractor trolley hit';
+      if (r === 'auto_moving') return 'Farm jeep hit';
+      if (r === 'sign_high' || r === 'awning_high') return 'Bamboo gate hit';
+    } else if (s === 'jungle') {
+      if (r === 'barrier_low') return 'Fallen log hit';
+      if (r === 'drum_low') return 'Jungle rocks hit';
+      if (r === 'crate_tall' || r === 'auto_rickshaw') return 'Stone monolith hit';
+      if (r === 'cart_tall' || r === 'chai_stall') return 'Tree stump hit';
+      if (r === 'van_moving' || r === 'auto_moving') return 'Safari jeep hit';
+      if (r === 'sign_high' || r === 'awning_high') return 'Low vine branch hit';
+    } else if (s === 'lakeside') {
+      if (r === 'barrier_low') return 'Rowboat hull hit';
+      if (r === 'drum_low') return 'Mooring buoys hit';
+      if (r === 'crate_tall') return 'Fishing crates hit';
+      if (r === 'cart_tall' || r === 'chai_stall' || r === 'auto_rickshaw') return 'Jetty kiosk hit';
+      if (r === 'van_moving' || r === 'auto_moving') return 'Coastal van hit';
+      if (r === 'sign_high' || r === 'awning_high') return 'Fishing net hit';
+    } else if (s === 'bridge') {
+      if (r === 'barrier_low') return 'Concrete divider hit';
+      if (r === 'drum_low') return 'Bridge cones hit';
+      if (r === 'crate_tall' || r === 'cart_tall' || r === 'chai_stall' || r === 'auto_rickshaw') return 'Toll kiosk hit';
+      if (r === 'van_moving' || r === 'auto_moving') return 'Bridge traffic hit';
+      if (r === 'sign_high' || r === 'awning_high') return 'Steel gantry hit';
+    } else if (s === 'hillside') {
+      if (r === 'barrier_low') return 'Stone wall hit';
+      if (r === 'drum_low') return 'Slate rocks hit';
+      if (r === 'crate_tall' || r === 'auto_rickshaw') return 'Mountain boulder hit';
+      if (r === 'cart_tall' || r === 'chai_stall') return 'Tea kiosk hit';
+      if (r === 'van_moving' || r === 'auto_moving') return 'Mountain jeep hit';
+      if (r === 'sign_high' || r === 'awning_high') return 'Prayer-flag arch hit';
+    }
+    if (r === 'barrier_low') return 'Road barrier hit';
+    if (r === 'drum_low') return 'Hazard drums hit';
+    if (r === 'crate_tall') return 'Cargo crate hit';
+    if (r === 'cart_tall') return 'Street stall hit';
+    if (r === 'auto_rickshaw') return 'Auto-rickshaw hit';
+    if (r === 'auto_moving') return 'Moving auto hit';
+    if (r === 'chai_stall') return 'Chai stall hit';
+    if (r === 'van_moving') return 'Moving van hit';
+    if (r === 'sign_high') return 'Overhead sign hit';
+    if (r === 'awning_high') return 'Overhead arch hit';
+    return 'Obstacle hit';
+  })();
 
   const totalUnclaimed = hud.achievements.unclaimedCount + hud.missions.unclaimedCount;
-  const activeBiome = BIOMES.find((b) => b.id === hud.biomeId) ?? BIOMES[0];
+  const activeScenario = SCENARIOS.find((s) => s.id === hud.scenarioId) ?? SCENARIOS[0];
 
   const hasActivePowerUp =
     hud.powerUps.hasShield || hud.powerUps.magnetTime > 0 || hud.powerUps.doubleTime > 0;
@@ -783,12 +922,12 @@ export default function App() {
                     Best {hud.bestScore.toLocaleString()}
                   </span>
                 )}
-                {hud.state === 'PLAYING' && hud.biomeId !== 'gully' && (
+                {hud.state === 'PLAYING' && (
                   <span
                     className="text-[11px] font-bold uppercase tracking-wider"
-                    style={{ color: activeBiome.accent }}
+                    style={{ color: activeScenario.accent }}
                   >
-                    {activeBiome.name}
+                    {activeScenario.name}
                   </span>
                 )}
               </div>
@@ -905,7 +1044,7 @@ export default function App() {
                 onClick={handleToggleMemes}
                 aria-label={hud.memesEnabled ? 'Mute Hindi meme reactions' : 'Unmute Hindi meme reactions'}
                 title={hud.memesEnabled ? 'Meme reactions on' : 'Meme reactions off'}
-                className={`relative flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl backdrop-blur-sm border transition-transform active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 ${
+                className={`relative hidden sm:flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl backdrop-blur-sm border transition-transform active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 ${
                   hud.memesEnabled
                     ? 'bg-slate-900/45 text-orange-200 border-white/20 hover:bg-slate-900/65'
                     : 'bg-slate-900/45 text-white/45 border-white/15 hover:bg-slate-900/65'
@@ -925,7 +1064,7 @@ export default function App() {
                 onClick={handleToggleMusic}
                 aria-label={musicMuted ? 'Unmute background music' : 'Mute background music'}
                 title={musicMuted ? 'Music off' : 'Music on'}
-                className={`relative flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl backdrop-blur-sm border transition-transform active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400 ${
+                className={`relative hidden sm:flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl backdrop-blur-sm border transition-transform active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400 ${
                   musicMuted
                     ? 'bg-slate-900/45 text-white/45 border-white/15 hover:bg-slate-900/65'
                     : 'bg-slate-900/45 text-amber-200 border-white/20 hover:bg-slate-900/65'
@@ -948,6 +1087,16 @@ export default function App() {
                 className="flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl bg-slate-900/45 text-white backdrop-blur-sm border border-white/20 transition-transform active:scale-95 hover:bg-slate-900/65 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400"
               >
                 {muted ? <VolumeX className="h-[18px] w-[18px] sm:h-5 sm:w-5" /> : <Volume2 className="h-[18px] w-[18px] sm:h-5 sm:w-5" />}
+              </button>
+
+              <button
+                type="button"
+                onClick={handleOpenSettings}
+                aria-label="Settings"
+                title="Settings & Volume"
+                className="flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl bg-slate-900/45 text-white backdrop-blur-sm border border-white/20 transition-transform active:scale-95 hover:bg-slate-900/65 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+              >
+                <Settings className="h-[18px] w-[18px] sm:h-5 sm:w-5" />
               </button>
 
               <button
@@ -1056,7 +1205,9 @@ export default function App() {
       {hud.state === 'PLAYING' && hud.memeCaption && !hud.achievementToast && (
         <div
           key={hud.memeCaption.nonce}
-          className="pointer-events-none fixed inset-x-0 top-24 sm:top-28 z-20 flex justify-center px-4"
+          className={`pointer-events-none fixed inset-x-0 z-20 flex justify-center px-4 ${
+            hud.milestoneBanner ? 'top-36 sm:top-40' : 'top-24 sm:top-28'
+          }`}
         >
           <div
             className={`rounded-xl border px-3.5 py-1.5 font-display text-xs sm:text-sm font-extrabold tracking-wide uppercase shadow-xl backdrop-blur-sm ${
@@ -1384,13 +1535,26 @@ export default function App() {
       )}
 
       {/* PAUSED OVERLAY */}
-      {hud.state === 'PAUSED' && !showGuide && !showDailyModal && !showCustomize && !showAchievements && !exitConfirmMode && (
+      {hud.state === 'PAUSED' && !showGuide && !showDailyModal && !showCustomize && !showAchievements && !showSettings && !exitConfirmMode && (
         <div className="fixed inset-0 z-30 flex items-center justify-center bg-slate-950/55 px-4 backdrop-blur-xs">
-          <div className="w-full max-w-xs rounded-2xl bg-slate-900/92 p-7 text-center shadow-2xl border border-white/15">
+          <div className="w-full max-w-xs rounded-2xl bg-slate-900/92 p-6 sm:p-7 text-center shadow-2xl border border-white/15">
             <h2 className="font-display text-3xl font-extrabold tracking-tight text-white">
               Paused
             </h2>
-            <div className="mt-6 flex flex-col gap-2.5">
+
+            <div className="mt-4 rounded-xl border border-white/10 bg-slate-950/55 p-3">
+              <AudioSliders
+                compact
+                musicVolume={musicVolume}
+                sfxVolume={sfxVolume}
+                musicMuted={muted || musicMuted}
+                onMusicVolumeChange={handleMusicVolumeChange}
+                onSfxVolumeChange={handleSfxVolumeChange}
+                onSfxPreview={handleSfxPreview}
+              />
+            </div>
+
+            <div className="mt-4 flex flex-col gap-2.5">
               <button
                 type="button"
                 onClick={handleTogglePause}
@@ -1432,11 +1596,6 @@ export default function App() {
       {hud.state === 'GAME_OVER' && (
         <div className="fixed inset-0 z-30 flex items-center justify-center bg-slate-950/50 px-4 backdrop-blur-xs">
           <div className="w-full max-w-sm rounded-2xl bg-slate-900/94 p-7 text-center shadow-2xl border border-white/15">
-            {hud.crashMeme && (
-              <div className="mb-2 inline-flex items-center justify-center rounded-lg border border-rose-400/40 bg-rose-500/18 px-3 py-1 font-display text-xs font-extrabold tracking-wide text-rose-200 uppercase">
-                “{hud.crashMeme}”
-              </div>
-            )}
             <p className="text-xs font-semibold text-orange-300 tracking-wide">
               {obstacleLabel} · Rukawat lagi
             </p>
@@ -1509,10 +1668,30 @@ export default function App() {
               </button>
             )}
 
+            {!hud.revivedThisRun && (
+              <button
+                type="button"
+                onClick={handleRevive}
+                disabled={!hud.canRevive}
+                className={`mt-5 flex w-full items-center justify-center gap-2 rounded-xl px-6 py-3 font-display text-base font-extrabold transition-all whitespace-nowrap focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-emerald-300 ${
+                  hud.canRevive
+                    ? 'bg-emerald-500 text-white shadow-lg shadow-emerald-950/40 hover:bg-emerald-400 active:scale-[0.98]'
+                    : 'cursor-not-allowed border border-white/10 bg-slate-800/80 text-slate-400'
+                }`}
+              >
+                <Heart className={`h-4 w-4 ${hud.canRevive ? 'fill-white text-white' : 'text-slate-500'}`} />
+                <span>
+                  {hud.canRevive
+                    ? `Revive · ${hud.reviveCost} coins`
+                    : `Revive (${Math.max(0, hud.reviveCost - hud.totalCoins)} more coins)`}
+                </span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={handleStart}
-              className="mt-6 flex w-full items-center justify-center gap-2 rounded-xl bg-orange-500 px-6 py-3.5 font-display text-lg font-extrabold text-white shadow-lg shadow-orange-950/40 transition-all hover:bg-orange-400 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-orange-300 whitespace-nowrap"
+              className={`${!hud.revivedThisRun ? 'mt-2.5' : 'mt-6'} flex w-full items-center justify-center gap-2 rounded-xl bg-orange-500 px-6 py-3.5 font-display text-lg font-extrabold text-white shadow-lg shadow-orange-950/40 transition-all hover:bg-orange-400 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-orange-300 whitespace-nowrap`}
             >
               <RotateCcw className="h-5 w-5" />
               <span>Play Again</span>
@@ -1678,6 +1857,22 @@ export default function App() {
           onClose={handleCloseAchievements}
         />
       )}
+      {/* SETTINGS MODAL */}
+      {showSettings && (
+        <SettingsModal
+          musicVolume={musicVolume}
+          sfxVolume={sfxVolume}
+          musicMuted={muted || musicMuted}
+          memesEnabled={hud.memesEnabled}
+          timeMode={hud.timeMode}
+          onMusicVolumeChange={handleMusicVolumeChange}
+          onSfxVolumeChange={handleSfxVolumeChange}
+          onSfxPreview={handleSfxPreview}
+          onToggleMemes={handleToggleMemes}
+          onSelectTimeMode={handleTimeMode}
+          onClose={handleCloseSettings}
+        />
+      )}
       {/* CUSTOMIZE WARDROBE & THEME SHEET */}
       {showCustomize && (
         <CustomizeModal
@@ -1769,7 +1964,7 @@ export default function App() {
             </button>
 
             <p className="relative mt-3.5 text-[11px] font-medium text-slate-500">
-              You can safely close this tab or window.
+              No previous page found — tap above to jump back in.
             </p>
           </div>
         </div>

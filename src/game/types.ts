@@ -20,6 +20,23 @@ export const BIOMES: BiomeConfig[] = [
   { id: 'festival', name: 'Festival Night', minDistance: 1000, accent: '#E879F9' },
 ];
 
+export type ScenarioId = 'city' | 'village' | 'jungle' | 'lakeside' | 'bridge' | 'hillside';
+
+export interface ScenarioConfig {
+  id: ScenarioId;
+  name: string;
+  accent: string;
+}
+
+export const SCENARIOS: ScenarioConfig[] = [
+  { id: 'city', name: 'Old City', accent: '#FB923C' },
+  { id: 'village', name: 'Village Lane', accent: '#F59E0B' },
+  { id: 'jungle', name: 'Jungle Trail', accent: '#22C55E' },
+  { id: 'lakeside', name: 'Lakeside Drive', accent: '#38BDF8' },
+  { id: 'bridge', name: 'River Bridge', accent: '#60A5FA' },
+  { id: 'hillside', name: 'Hillside Town', accent: '#F472B6' },
+];
+
 export type OutfitId =
   | 'orange'
   | 'mint'
@@ -380,6 +397,7 @@ export interface Obstacle {
   targetLane?: Lane;   // Target lane when moving traffic shifts lanes
   shiftStartZ?: number;// Z distance at which turn signal starts blinking before shifting
   honked?: boolean;    // Whether horn cue already fired for this approaching vehicle
+  scenario?: ScenarioId;// Environment theme active when spawned so obstacles stay visually consistent
   nearMissAwarded: boolean;
   shattered: boolean;
 }
@@ -443,7 +461,22 @@ export interface SceneryProp {
   id: number;
   side: -1 | 1;
   z: number;
-  kind: 'building' | 'tree' | 'lamp' | 'billboard';
+  kind:
+    | 'building'
+    | 'tree'
+    | 'lamp'
+    | 'billboard'
+    | 'hut'
+    | 'haystack'
+    | 'fence'
+    | 'palm'
+    | 'rock'
+    | 'bamboo'
+    | 'pavilion'
+    | 'bridge_arch'
+    | 'hill_house'
+    | 'pine'
+    | 'boat';
   height: number;
   width: number;
   depth: number;
@@ -584,6 +617,9 @@ export interface HudSnapshot {
   bestDistance: number;
   totalCoins: number;
   isNewBest: boolean;
+  canRevive: boolean;
+  revivedThisRun: boolean;
+  reviveCost: number;
   speedPct: number;
   crashReason: ObstacleKind | null;
   combo: number;
@@ -593,6 +629,7 @@ export interface HudSnapshot {
   skills: SkillsStatus;
   timeMode: TimeMode;
   biomeId: BiomeId;
+  scenarioId: ScenarioId;
   outfitId: OutfitId;
   accessoryId: AccessoryId;
   milestoneBanner: string | null;
@@ -659,4 +696,9 @@ export const WORLD = {
   STORAGE_ACHIEVEMENTS_KEY: 'gully_dash_achievements_v1',
   STORAGE_MISSIONS_KEY: 'gully_dash_missions_v1',
   STORAGE_MEMES_ENABLED_KEY: 'gully_dash_memes_enabled_v1',
+  STORAGE_MUSIC_VOLUME_KEY: 'gully_dash_music_volume_v1',
+  STORAGE_SFX_VOLUME_KEY: 'gully_dash_sfx_volume_v1',
+  SCENARIO_SEGMENT_METERS: 220,
+  STORAGE_LAST_SCENARIO_KEY: 'gully_dash_last_scenario_v1',
+  REVIVE_COST: 100,
 } as const;

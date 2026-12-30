@@ -50,6 +50,8 @@ import {
   PowerUp,
   PowerUpType,
   SceneryProp,
+  ScenarioId,
+  SCENARIOS,
   SkillId,
   SPEED_TIERS,
   Star,
@@ -65,6 +67,21 @@ const BUILDING_PALETTES = [
   { body: '#DCD6CE', trim: '#92887D' }, // Lime limestone
   { body: '#E6B7B0', trim: '#B36961' }, // Soft terracotta
   { body: '#C6D1E0', trim: '#6D819E' }, // Dusty sky stucco
+];
+
+const HUT_PALETTES = [
+  { body: '#E6C79C', trim: '#9A6324' }, // Mud plaster + thatch
+  { body: '#D9A773', trim: '#A24936' }, // Ochre wall + terracotta roof
+  { body: '#F1DEC9', trim: '#8B5A2B' }, // Whitewashed clay + straw
+  { body: '#D5B895', trim: '#B45309' }, // Golden earth + clay tiles
+];
+
+const HILL_HOUSE_PALETTES = [
+  { body: '#F8E7D2', trim: '#C2410C' }, // Cream chalet + rust roof
+  { body: '#DBEAFE', trim: '#1E40AF' }, // Himalayan blue + slate
+  { body: '#FCE7F3', trim: '#BE185D' }, // Rose plaster + berry roof
+  { body: '#FEF3C7', trim: '#B45309' }, // Butter yellow + cedar roof
+  { body: '#DCFCE7', trim: '#15803D' }, // Sage cottage + pine roof
 ];
 
 export class GameEngine {
@@ -97,6 +114,22 @@ export class GameEngine {
   public coinFlash: number = 0;
   public timeMode: TimeMode = 'auto';
   public biomeId: BiomeId = 'gully';
+  public prevBiomeId: BiomeId = 'gully';
+  public biomeBlend: number = 1;
+  public scenarioId: ScenarioId = 'village';
+  public prevScenarioId: ScenarioId = 'village';
+  public scenarioBlend: number = 1;
+  private spawnScenarioId: ScenarioId = 'village';
+  private scenarioOrder: ScenarioId[] = SCENARIOS.map((s) => s.id);
+  private scenarioIndex: number = 0;
+  private nextScenarioDist: number = WORLD.SCENARIO_SEGMENT_METERS;
+  public revivedThisRun: boolean = false;
+  private runCommitted: boolean = false;
+  private committedCoins: number = 0;
+  private committedDist: number = 0;
+  private committedNearMisses: number = 0;
+  private committedJumps: number = 0;
+  private committedSlides: number = 0;
   public outfitId: OutfitId = 'orange';
   public accessoryId: AccessoryId = 'none';
   private streakData: StoredStreakData;
@@ -132,6 +165,8 @@ export class GameEngine {
   public nearMissCount: number = 0;
   public milestoneBanner: string | null = null;
   private milestoneBannerTimer: number = 0;
+  public milestoneConfettiTimer: number = 0;
+  public milestoneConfettiMax: number = 2.8;
   public crashMeme: string | null = null;
   public gameOverMeme: string | null = null;
   public startHint: StartHint | null = null;
@@ -176,6 +211,7 @@ export class GameEngine {
     });
     this.seedClouds();
     this.seedStars();
+    this.prepareScenarioOrder(false);
     this.seedScenery();
     this.emitHud(true);
   }
@@ -572,6 +608,37 @@ export class GameEngine {
     }
   }
 
+  private prepareScenarioOrder(persistChoice: boolean): void {
+    const allIds = SCENARIOS.map((s) => s.id);
+    let lastStart: string | null = null;
+    try {
+      lastStart = localStorage.getItem(WORLD.STORAGE_LAST_SCENARIO_KEY);
+    } catch {
+      lastStart = null;
+    }
+
+    const candidates = lastStart
+      ? allIds.filter((id) => id !== lastStart)
+      : allIds;
+    const first = candidates[Math.floor(Math.random() * candidates.length)] ?? 'village';
+    const rest = allIds.filter((id) => id !== first).sort(() => Math.random() - 0.5);
+    this.scenarioOrder = [first, ...rest];
+    this.scenarioIndex = 0;
+    this.scenarioId = first;
+    this.prevScenarioId = first;
+    this.scenarioBlend = 1;
+    this.spawnScenarioId = first;
+    this.nextScenarioDist = WORLD.SCENARIO_SEGMENT_METERS;
+
+    if (persistChoice) {
+      try {
+        localStorage.setItem(WORLD.STORAGE_LAST_SCENARIO_KEY, first);
+      } catch {
+        // Ignore storage errors
+      }
+    }
+  }
+
   private seedScenery(): void {
     this.scenery = [];
     for (let z = 6; z <= WORLD.SPAWN_Z + 12; z += 11) {
@@ -580,49 +647,31 @@ export class GameEngine {
   }
 
   private spawnSceneryPair(z: number): void {
-    for (const side of [-1, 1] as const) {
-      const palette = BUILDING_PALETTES[Math.floor(Math.random() * BUILDING_PALETTES.length)];
-      const roll = Math.random();
-      if (roll < 0.72) {
-        const height = 6.5 + Math.random() * 8.5;
-        this.scenery.push({
-          id: this.nextId++,
-          side,
-          z: z + (Math.random() * 2 - 1),
-          kind: 'building',
-          height,
-          width: 4.5 + Math.random() * 2.5,
-          depth: 6.5 + Math.random() * 2.2,
-          color: palette.body,
-          trimColor: palette.trim,
-          windowRows: Math.max(2, Math.floor(height / 2.6)),
-          windowCols: 2 + Math.floor(Math.random() * 2),
-          seed: Math.random(),
-        });
-      } else {
-        this.scenery.push({
-          id: this.nextId++,
-          side,
-          z: z + (Math.random() * 2 - 1),
-          kind: 'tree',
-          height: 4.2 + Math.random() * 2.2,
-          width: 2.2 + Math.random() * 0.8,
-          depth: 2.2,
-          color: Math.random() > 0.4 ? '#3F8F5F' : '#4D9E63',
-          trimColor: '#2B6945',
-          windowRows: 0,
-          windowCols: 0,
-          seed: Math.random(),
-        });
-      }
+    const scenario = this.spawnScenarioId;
 
-      if (Math.random() > 0.25) {
+    if (scenario === 'bridge') {
+      // Sweeping steel cable bridge arch spanning all 3 lanes + slender bridge deck lamps
+      this.scenery.push({
+        id: this.nextId++,
+        side: 1,
+        z,
+        kind: 'bridge_arch',
+        height: 9.8,
+        width: WORLD.ROAD_HALF_WIDTH * 2 + 1.8,
+        depth: 1.4,
+        color: '#94A3B8',
+        trimColor: '#475569',
+        windowRows: 0,
+        windowCols: 0,
+        seed: Math.random(),
+      });
+      for (const side of [-1, 1] as const) {
         this.scenery.push({
           id: this.nextId++,
           side,
-          z: z + 5.2,
+          z: z + 5.5,
           kind: 'lamp',
-          height: 5.4,
+          height: 5.0,
           width: 0.4,
           depth: 0.4,
           color: '#334155',
@@ -631,6 +680,320 @@ export class GameEngine {
           windowCols: 0,
           seed: Math.random(),
         });
+      }
+      return;
+    }
+
+    for (const side of [-1, 1] as const) {
+      const roll = Math.random();
+      const zJitter = z + (Math.random() * 2 - 1);
+
+      if (scenario === 'village') {
+        const hutPal = HUT_PALETTES[Math.floor(Math.random() * HUT_PALETTES.length)];
+        if (roll < 0.42) {
+          this.scenery.push({
+            id: this.nextId++,
+            side,
+            z: zJitter,
+            kind: 'hut',
+            height: 3.4 + Math.random() * 1.4,
+            width: 4.2 + Math.random() * 1.5,
+            depth: 5.2 + Math.random() * 1.4,
+            color: hutPal.body,
+            trimColor: hutPal.trim,
+            windowRows: 1,
+            windowCols: 1,
+            seed: Math.random(),
+          });
+        } else if (roll < 0.62) {
+          this.scenery.push({
+            id: this.nextId++,
+            side,
+            z: zJitter,
+            kind: 'haystack',
+            height: 2.3 + Math.random() * 0.9,
+            width: 2.8 + Math.random() * 0.9,
+            depth: 2.8,
+            color: '#EAB308',
+            trimColor: '#A16207',
+            windowRows: 0,
+            windowCols: 0,
+            seed: Math.random(),
+          });
+        } else {
+          this.scenery.push({
+            id: this.nextId++,
+            side,
+            z: zJitter,
+            kind: 'tree',
+            height: 4.8 + Math.random() * 2.4,
+            width: 2.5 + Math.random() * 0.9,
+            depth: 2.4,
+            color: Math.random() > 0.4 ? '#3F8F4F' : '#5EA84D',
+            trimColor: '#256035',
+            windowRows: 0,
+            windowCols: 0,
+            seed: Math.random(),
+          });
+        }
+
+        // Low rustic wooden fence along the village edge
+        this.scenery.push({
+          id: this.nextId++,
+          side,
+          z: z + 5.0,
+          kind: 'fence',
+          height: 1.05,
+          width: 0.25,
+          depth: 4.2,
+          color: '#92400E',
+          trimColor: '#78350F',
+          windowRows: 0,
+          windowCols: 0,
+          seed: Math.random(),
+        });
+      } else if (scenario === 'jungle') {
+        if (roll < 0.38) {
+          this.scenery.push({
+            id: this.nextId++,
+            side,
+            z: zJitter,
+            kind: 'palm',
+            height: 6.2 + Math.random() * 3.0,
+            width: 2.8 + Math.random() * 0.9,
+            depth: 2.2,
+            color: '#16A34A',
+            trimColor: '#14532D',
+            windowRows: 0,
+            windowCols: 0,
+            seed: Math.random(),
+          });
+        } else if (roll < 0.68) {
+          this.scenery.push({
+            id: this.nextId++,
+            side,
+            z: zJitter,
+            kind: 'tree',
+            height: 5.4 + Math.random() * 3.2,
+            width: 2.9 + Math.random() * 1.1,
+            depth: 2.8,
+            color: Math.random() > 0.5 ? '#15803D' : '#166534',
+            trimColor: '#052E16',
+            windowRows: 0,
+            windowCols: 0,
+            seed: Math.random(),
+          });
+        } else if (roll < 0.85) {
+          this.scenery.push({
+            id: this.nextId++,
+            side,
+            z: zJitter,
+            kind: 'bamboo',
+            height: 5.8 + Math.random() * 2.5,
+            width: 1.8,
+            depth: 1.8,
+            color: '#4D7C0F',
+            trimColor: '#365314',
+            windowRows: 0,
+            windowCols: 0,
+            seed: Math.random(),
+          });
+        } else {
+          this.scenery.push({
+            id: this.nextId++,
+            side,
+            z: zJitter,
+            kind: 'rock',
+            height: 1.6 + Math.random() * 1.4,
+            width: 2.4 + Math.random() * 1.1,
+            depth: 2.2,
+            color: '#64748B',
+            trimColor: '#334155',
+            windowRows: 0,
+            windowCols: 0,
+            seed: Math.random(),
+          });
+        }
+      } else if (scenario === 'lakeside') {
+        if (roll < 0.34) {
+          this.scenery.push({
+            id: this.nextId++,
+            side,
+            z: zJitter,
+            kind: 'palm',
+            height: 5.8 + Math.random() * 2.2,
+            width: 2.5 + Math.random() * 0.7,
+            depth: 2.0,
+            color: '#22C55E',
+            trimColor: '#166534',
+            windowRows: 0,
+            windowCols: 0,
+            seed: Math.random(),
+          });
+        } else if (roll < 0.52) {
+          this.scenery.push({
+            id: this.nextId++,
+            side,
+            z: zJitter,
+            kind: 'pavilion',
+            height: 3.9 + Math.random() * 0.8,
+            width: 3.4,
+            depth: 3.8,
+            color: '#FEF3C7',
+            trimColor: '#B45309',
+            windowRows: 0,
+            windowCols: 0,
+            seed: Math.random(),
+          });
+        } else if (roll < 0.78) {
+          this.scenery.push({
+            id: this.nextId++,
+            side,
+            z: zJitter,
+            kind: 'boat',
+            height: 2.4 + Math.random() * 0.9,
+            width: 2.4 + Math.random() * 0.6,
+            depth: 3.2,
+            color: Math.random() > 0.5 ? '#FFFFFF' : '#FEF3C7',
+            trimColor: Math.random() > 0.5 ? '#DC2626' : '#0284C7',
+            windowRows: 0,
+            windowCols: 0,
+            seed: Math.random(),
+          });
+        }
+        if (Math.random() > 0.3) {
+          this.scenery.push({
+            id: this.nextId++,
+            side,
+            z: z + 5.2,
+            kind: 'lamp',
+            height: 4.8,
+            width: 0.4,
+            depth: 0.4,
+            color: '#334155',
+            trimColor: '#FDE68A',
+            windowRows: 0,
+            windowCols: 0,
+            seed: Math.random(),
+          });
+        }
+      } else if (scenario === 'hillside') {
+        const hillPal = HILL_HOUSE_PALETTES[Math.floor(Math.random() * HILL_HOUSE_PALETTES.length)];
+        if (roll < 0.54) {
+          const height = 4.6 + Math.random() * 3.8;
+          this.scenery.push({
+            id: this.nextId++,
+            side,
+            z: zJitter,
+            kind: 'hill_house',
+            height,
+            width: 4.3 + Math.random() * 2.0,
+            depth: 5.8 + Math.random() * 1.8,
+            color: hillPal.body,
+            trimColor: hillPal.trim,
+            windowRows: Math.max(2, Math.floor(height / 2.4)),
+            windowCols: 2,
+            seed: Math.random(),
+          });
+        } else if (roll < 0.88) {
+          this.scenery.push({
+            id: this.nextId++,
+            side,
+            z: zJitter,
+            kind: 'pine',
+            height: 5.6 + Math.random() * 3.2,
+            width: 2.3 + Math.random() * 0.8,
+            depth: 2.2,
+            color: Math.random() > 0.4 ? '#15803D' : '#0F766E',
+            trimColor: '#064E3B',
+            windowRows: 0,
+            windowCols: 0,
+            seed: Math.random(),
+          });
+        } else {
+          this.scenery.push({
+            id: this.nextId++,
+            side,
+            z: zJitter,
+            kind: 'rock',
+            height: 2.0 + Math.random() * 1.5,
+            width: 2.8 + Math.random() * 1.0,
+            depth: 2.4,
+            color: '#64748B',
+            trimColor: '#334155',
+            windowRows: 0,
+            windowCols: 0,
+            seed: Math.random(),
+          });
+        }
+        if (Math.random() > 0.35) {
+          this.scenery.push({
+            id: this.nextId++,
+            side,
+            z: z + 5.2,
+            kind: 'lamp',
+            height: 5.1,
+            width: 0.4,
+            depth: 0.4,
+            color: '#334155',
+            trimColor: '#FDE68A',
+            windowRows: 0,
+            windowCols: 0,
+            seed: Math.random(),
+          });
+        }
+      } else {
+        // 'city' — Classic colorful buildings, occasional trees & street lamps
+        const palette = BUILDING_PALETTES[Math.floor(Math.random() * BUILDING_PALETTES.length)];
+        if (roll < 0.72) {
+          const height = 6.5 + Math.random() * 8.5;
+          this.scenery.push({
+            id: this.nextId++,
+            side,
+            z: zJitter,
+            kind: 'building',
+            height,
+            width: 4.5 + Math.random() * 2.5,
+            depth: 6.5 + Math.random() * 2.2,
+            color: palette.body,
+            trimColor: palette.trim,
+            windowRows: Math.max(2, Math.floor(height / 2.6)),
+            windowCols: 2 + Math.floor(Math.random() * 2),
+            seed: Math.random(),
+          });
+        } else {
+          this.scenery.push({
+            id: this.nextId++,
+            side,
+            z: zJitter,
+            kind: 'tree',
+            height: 4.2 + Math.random() * 2.2,
+            width: 2.2 + Math.random() * 0.8,
+            depth: 2.2,
+            color: Math.random() > 0.4 ? '#3F8F5F' : '#4D9E63',
+            trimColor: '#2B6945',
+            windowRows: 0,
+            windowCols: 0,
+            seed: Math.random(),
+          });
+        }
+
+        if (Math.random() > 0.25) {
+          this.scenery.push({
+            id: this.nextId++,
+            side,
+            z: z + 5.2,
+            kind: 'lamp',
+            height: 5.4,
+            width: 0.4,
+            depth: 0.4,
+            color: '#334155',
+            trimColor: '#FDE68A',
+            windowRows: 0,
+            windowCols: 0,
+            seed: Math.random(),
+          });
+        }
       }
     }
   }
@@ -684,8 +1047,35 @@ export class GameEngine {
     this.runJumps = 0;
     this.runSlides = 0;
     this.biomeId = 'gully';
+    this.prevBiomeId = 'gully';
+    this.biomeBlend = 1;
+    if (startedFromTitle) {
+      // Keep the exact environment & scenery visible on the start page for a seamless launch
+      this.prevScenarioId = this.scenarioId;
+      this.scenarioBlend = 1;
+      this.spawnScenarioId = this.scenarioId;
+      this.scenarioIndex = 0;
+      this.nextScenarioDist = WORLD.SCENARIO_SEGMENT_METERS;
+      try {
+        localStorage.setItem(WORLD.STORAGE_LAST_SCENARIO_KEY, this.scenarioId);
+      } catch {
+        // Ignore storage errors
+      }
+    } else {
+      this.prepareScenarioOrder(true);
+      this.seedScenery();
+    }
+    this.revivedThisRun = false;
+    this.runCommitted = false;
+    this.committedCoins = 0;
+    this.committedDist = 0;
+    this.committedNearMisses = 0;
+    this.committedJumps = 0;
+    this.committedSlides = 0;
+    sound.startAmbience(this.scenarioId);
     this.milestoneBanner = null;
     this.milestoneBannerTimer = 0;
+    this.milestoneConfettiTimer = 0;
     this.crashMeme = null;
     this.gameOverMeme = null;
     this.memeCaption = null;
@@ -713,11 +1103,13 @@ export class GameEngine {
     if (this.state === 'PLAYING') {
       this.state = 'PAUSED';
       sound.pauseMusic(true);
+      sound.pauseAmbience();
       memes.cancel();
       this.emitHud(true);
     } else if (this.state === 'PAUSED') {
       sound.unlock();
       sound.resumeMusic();
+      sound.startAmbience(this.scenarioId);
       this.state = 'PLAYING';
       this.emitHud(true);
     }
@@ -725,6 +1117,7 @@ export class GameEngine {
 
   public goToTitle(): void {
     sound.stopMusic();
+    sound.stopAmbience();
     this.state = 'TITLE_MENU';
     this.runTurnActive = false;
     this.runTurnTimer = 0;
@@ -760,9 +1153,14 @@ export class GameEngine {
     this.combo = 1;
     this.comboTimer = 0;
     this.biomeId = 'gully';
+    this.prevBiomeId = 'gully';
+    this.biomeBlend = 1;
     sound.setMusicBiome('gully');
+    this.prepareScenarioOrder(false);
+    this.seedScenery();
     this.milestoneBanner = null;
     this.milestoneBannerTimer = 0;
+    this.milestoneConfettiTimer = 0;
     this.crashMeme = null;
     this.gameOverMeme = null;
     this.memeCaption = null;
@@ -1060,10 +1458,11 @@ export class GameEngine {
       const tier = SPEED_TIERS[newTierIndex];
       this.milestoneBanner = `${tier.label} · Speed Up!`;
       this.milestoneBannerTimer = 2.2;
+      this.milestoneConfettiTimer = 2.8;
+      this.milestoneConfettiMax = 2.8;
       this.addScore(100);
       sound.playMilestone();
-      const milestoneMeme = memes.playMilestone();
-      this.spawnFloatingText(this.player.x, 2.8, WORLD.PLAYER_Z, milestoneMeme.text, '#FDE047', 1.05);
+      memes.playMilestone();
       this.spawnConfettiBurst(this.player.x, Math.max(1.8, this.player.y + 1.5), WORLD.PLAYER_Z);
     } else if (this.distance >= this.nextMilestone) {
       const m = this.nextMilestone;
@@ -1071,6 +1470,8 @@ export class GameEngine {
       if (m !== 500 && m !== 1000 && m !== 2000 && m !== 5000 && m !== 10000) {
         this.milestoneBanner = `${m}m Milestone!`;
         this.milestoneBannerTimer = 2.0;
+        this.milestoneConfettiTimer = 2.4;
+        this.milestoneConfettiMax = 2.4;
         this.addScore(75);
         sound.playMilestone();
         this.spawnConfettiBurst(this.player.x, Math.max(1.8, this.player.y + 1.5), WORLD.PLAYER_Z);
@@ -1083,20 +1484,63 @@ export class GameEngine {
         this.milestoneBanner = null;
       }
     }
+    if (this.milestoneConfettiTimer > 0) {
+      this.milestoneConfettiTimer = Math.max(0, this.milestoneConfettiTimer - dt);
+    }
 
     // Crossing prior Best Distance road marker!
     if (!this.bestMarkerPassed && this.bestDistance > 25 && this.distance >= this.bestDistance) {
       this.bestMarkerPassed = true;
       this.milestoneBanner = 'NEW RECORD!';
       this.milestoneBannerTimer = 2.4;
+      this.milestoneConfettiTimer = 3.4;
+      this.milestoneConfettiMax = 3.4;
       sound.playMilestone();
       haptics.newBest();
-      const recordMeme = memes.playNewRecord();
-      this.spawnFloatingText(this.player.x, 3.0, WORLD.PLAYER_Z, recordMeme.text, '#FACC15', 1.15);
+      memes.playNewRecord();
       this.spawnConfettiBurst(this.player.x, Math.max(2.0, this.player.y + 1.6), WORLD.PLAYER_Z);
     }
 
-    // Auto-shift street biome based on distance milestones (250m Bazaar, 600m Monsoon, 1000m Festival)
+    // Advance smooth cross-fade blends for both environment scenario and biome lighting
+    if (this.scenarioBlend < 1) {
+      this.scenarioBlend = Math.min(1, this.scenarioBlend + dt / 3.4);
+    }
+    if (this.biomeBlend < 1) {
+      this.biomeBlend = Math.min(1, this.biomeBlend + dt / 2.6);
+    }
+
+    // Pre-spawn incoming scenario props 48m ahead so they naturally roll in from the horizon
+    const upcomingScenario =
+      this.scenarioOrder[(this.scenarioIndex + 1) % this.scenarioOrder.length];
+    if (
+      this.spawnScenarioId === this.scenarioId &&
+      this.distance >= this.nextScenarioDist - 48
+    ) {
+      this.spawnScenarioId = upcomingScenario;
+    }
+
+    // Dynamic world scenario rotation with smooth cross-fade transition
+    if (this.distance >= this.nextScenarioDist) {
+      this.nextScenarioDist += WORLD.SCENARIO_SEGMENT_METERS;
+      this.prevScenarioId = this.scenarioId;
+      this.scenarioIndex = (this.scenarioIndex + 1) % this.scenarioOrder.length;
+      this.scenarioId = this.scenarioOrder[this.scenarioIndex];
+      this.spawnScenarioId = this.scenarioId;
+      this.scenarioBlend = 0;
+      sound.setScenarioAmbience(this.scenarioId);
+      const scfg = SCENARIOS.find((s) => s.id === this.scenarioId);
+      if (scfg) {
+        this.milestoneBanner = `${scfg.name}!`;
+        this.milestoneBannerTimer = 2.4;
+        this.milestoneConfettiTimer = 2.5;
+        this.milestoneConfettiMax = 2.5;
+        this.spawnConfettiBurst(this.player.x, Math.max(1.8, this.player.y + 1.5), WORLD.PLAYER_Z);
+        sound.playMilestone();
+        haptics.boost();
+      }
+    }
+
+    // Auto-shift street biome lighting/weather/music with smooth sky cross-fade
     let nextBiome: BiomeId = 'gully';
     for (const b of BIOMES) {
       if (this.distance >= b.minDistance) {
@@ -1104,15 +1548,18 @@ export class GameEngine {
       }
     }
     if (nextBiome !== this.biomeId) {
+      this.prevBiomeId = this.biomeId;
       this.biomeId = nextBiome;
+      this.biomeBlend = 0;
       sound.setMusicBiome(nextBiome);
       const cfg = BIOMES.find((b) => b.id === nextBiome);
       if (cfg && nextBiome !== 'gully') {
-        this.milestoneBanner = `${cfg.name}!`;
-        this.milestoneBannerTimer = 2.4;
-        this.spawnConfettiBurst(this.player.x, Math.max(1.8, this.player.y + 1.5), WORLD.PLAYER_Z);
-        sound.playMilestone();
-        haptics.boost();
+        if (this.milestoneBannerTimer <= 0.2) {
+          this.milestoneBanner = `${cfg.name}!`;
+          this.milestoneBannerTimer = 2.2;
+        }
+        this.milestoneConfettiTimer = Math.max(this.milestoneConfettiTimer, 2.4);
+        this.milestoneConfettiMax = Math.max(this.milestoneConfettiMax, 2.4);
         memes.playBiome(nextBiome);
       }
     }
@@ -1291,8 +1738,8 @@ export class GameEngine {
         sound.playBoost();
         haptics.boost();
         this.chargeSkill(4.5);
-        const boostMeme = memes.playBoost();
-        this.spawnFloatingText(this.player.x, 2.7, WORLD.PLAYER_Z, `${boostMeme.text} +60`, '#FDE047', 1.1);
+        memes.playBoost();
+        this.spawnFloatingText(this.player.x, 2.7, WORLD.PLAYER_Z, 'BOOST! +60', '#FDE047', 1.05);
         this.spawnBoostBurst(this.player.x);
       }
     }
@@ -1489,10 +1936,9 @@ export class GameEngine {
     sound.playNearMiss(this.combo);
     this.chargeSkill(5.0);
     this.checkLiveAchievements(true);
-    let text = `${label} +${pts}`;
+    const text = `${label} +${pts}`;
     if (this.combo >= 3) {
-      const comboMeme = memes.playCombo();
-      text = `${comboMeme.text} +${pts}`;
+      memes.playCombo();
     }
     this.spawnFloatingText(
       fxX,
@@ -1532,8 +1978,8 @@ export class GameEngine {
     this.shakeIntensity = 12;
     sound.playShieldBreak();
     haptics.shieldBreak();
-    const shieldMeme = memes.playShieldSave();
-    this.spawnFloatingText(this.player.x, 2.7, WORLD.PLAYER_Z, shieldMeme.text, '#38BDF8', 1.18);
+    memes.playShieldSave();
+    this.spawnFloatingText(this.player.x, 2.7, WORLD.PLAYER_Z, 'SAVED!', '#38BDF8', 1.12);
     const fxLane = obs.smoothX ?? obs.lane;
     this.spawnPowerUpBurst(fxLane, Math.max(1.0, obs.height * 0.55), obs.z, '#38BDF8');
     this.spawnPowerUpBurst(fxLane, Math.max(1.0, obs.height * 0.55), obs.z, '#F8FAFC');
@@ -1546,7 +1992,15 @@ export class GameEngine {
       prop.z -= dz;
       if (prop.z > farthestZ) farthestZ = prop.z;
     }
-    this.scenery = this.scenery.filter((p) => p.z + (p.kind === 'building' ? p.depth : 1.5) > -2.5);
+    this.scenery = this.scenery.filter((p) => {
+      const hasDepth =
+        p.kind === 'building' ||
+        p.kind === 'hut' ||
+        p.kind === 'hill_house' ||
+        p.kind === 'pavilion' ||
+        p.kind === 'fence';
+      return p.z + (hasDepth ? p.depth : 2.0) > -2.5;
+    });
     while (farthestZ < WORLD.SPAWN_Z + 8) {
       farthestZ += 11;
       this.spawnSceneryPair(farthestZ);
@@ -1818,6 +2272,7 @@ export class GameEngine {
       targetLane,
       shiftStartZ,
       honked: false,
+      scenario: this.spawnScenarioId,
     });
   }
 
@@ -1904,6 +2359,7 @@ export class GameEngine {
     this.shakeTime = 0.42;
     this.shakeIntensity = 18;
     sound.stopMusic();
+    sound.stopAmbience();
     sound.playCrash();
     haptics.crash();
     const crashLine = memes.playCrash(obs.kind);
@@ -1929,10 +2385,23 @@ export class GameEngine {
       });
     }
 
-    this.totalCoins += this.coinCount;
+    // Commit only uncommitted deltas so a one-time coin revive never double-counts coins or stats
+    const deltaCoins = Math.max(0, this.coinCount - this.committedCoins);
+    const roundedDist = Math.floor(this.distance);
+    const deltaDist = Math.max(0, roundedDist - this.committedDist);
+    const deltaNearMisses = Math.max(0, this.nearMissCount - this.committedNearMisses);
+    const deltaJumps = Math.max(0, this.runJumps - this.committedJumps);
+    const deltaSlides = Math.max(0, this.runSlides - this.committedSlides);
+
+    this.committedCoins = this.coinCount;
+    this.committedDist = roundedDist;
+    this.committedNearMisses = this.nearMissCount;
+    this.committedJumps = this.runJumps;
+    this.committedSlides = this.runSlides;
+
+    this.totalCoins += deltaCoins;
     this.saveNumber(WORLD.STORAGE_TOTAL_COINS_KEY, this.totalCoins);
 
-    const roundedDist = Math.floor(this.distance);
     if (roundedDist > this.bestDistance) {
       this.bestDistance = roundedDist;
       this.saveNumber(WORLD.STORAGE_BEST_DIST_KEY, this.bestDistance);
@@ -1944,17 +2413,22 @@ export class GameEngine {
       this.saveNumber(WORLD.STORAGE_BEST_KEY, this.bestScore);
     }
 
+    const isFirstCommit = !this.runCommitted;
+    this.runCommitted = true;
+
     // Commit run stats to persistent achievements ledger and unlock run-end badges
-    this.achievementsData.lifetimeDistance += roundedDist;
+    this.achievementsData.lifetimeDistance += deltaDist;
     this.achievementsData.bestRunDistance = Math.max(this.achievementsData.bestRunDistance, roundedDist);
-    this.achievementsData.lifetimeCoinsEarned += this.coinCount;
-    this.achievementsData.lifetimeNearMisses += this.nearMissCount;
+    this.achievementsData.lifetimeCoinsEarned += deltaCoins;
+    this.achievementsData.lifetimeNearMisses += deltaNearMisses;
     this.achievementsData.bestRunNearMisses = Math.max(
       this.achievementsData.bestRunNearMisses,
       this.nearMissCount
     );
     this.achievementsData.bestCombo = Math.max(this.achievementsData.bestCombo, this.runBestCombo);
-    this.achievementsData.totalRuns += 1;
+    if (isFirstCommit) {
+      this.achievementsData.totalRuns += 1;
+    }
     saveAchievementsData(this.achievementsData);
     const runEndBadges = evaluateUnlocks(this.achievementsData, this.achievementsData);
     if (runEndBadges.length > 0) {
@@ -1963,14 +2437,16 @@ export class GameEngine {
     }
 
     // Commit run stats to daily rotating missions ledger
-    this.missionsData.stats.totalDistance += roundedDist;
+    this.missionsData.stats.totalDistance += deltaDist;
     this.missionsData.stats.bestRunDistance = Math.max(this.missionsData.stats.bestRunDistance, roundedDist);
-    this.missionsData.stats.coins += this.coinCount;
-    this.missionsData.stats.nearMisses += this.nearMissCount;
-    this.missionsData.stats.jumps += this.runJumps;
-    this.missionsData.stats.slides += this.runSlides;
+    this.missionsData.stats.coins += deltaCoins;
+    this.missionsData.stats.nearMisses += deltaNearMisses;
+    this.missionsData.stats.jumps += deltaJumps;
+    this.missionsData.stats.slides += deltaSlides;
     this.missionsData.stats.bestCombo = Math.max(this.missionsData.stats.bestCombo, this.runBestCombo);
-    this.missionsData.stats.runs += 1;
+    if (isFirstCommit) {
+      this.missionsData.stats.runs += 1;
+    }
     saveMissionsData(this.missionsData);
     const runEndMissions = evaluateMissions(this.missionsData, this.missionsData.stats);
     if (runEndMissions.length > 0) {
@@ -1993,6 +2469,53 @@ export class GameEngine {
     this.gameOverMeme = overLine.text;
 
     this.emitHud(true);
+  }
+
+  public reviveRun(): boolean {
+    if (this.state !== 'GAME_OVER' || this.revivedThisRun) return false;
+    if (this.totalCoins < WORLD.REVIVE_COST) return false;
+
+    this.totalCoins -= WORLD.REVIVE_COST;
+    this.saveNumber(WORLD.STORAGE_TOTAL_COINS_KEY, this.totalCoins);
+    this.revivedThisRun = true;
+
+    // Clear nearby obstacles so the player lands in a completely safe lane stretch
+    this.obstacles = this.obstacles.filter(
+      (obs) => obs.z < WORLD.PLAYER_Z - 2 || obs.z > WORLD.PLAYER_Z + 30
+    );
+
+    this.state = 'PLAYING';
+    this.player.y = 0;
+    this.player.vy = 0;
+    this.player.isGrounded = true;
+    this.player.isSliding = false;
+    this.player.slideTimer = 0;
+    this.player.invulnTimer = 2.8;
+    this.player.boostTimer = 0.85;
+    this.player.crashReason = null;
+    this.player.crashTimer = 0;
+    this.player.squash = -0.25;
+    this.hitStopTimer = 0;
+    this.shakeTime = 0.16;
+    this.shakeIntensity = 6;
+
+    this.crashMeme = null;
+    this.gameOverMeme = null;
+    this.memeCaption = null;
+    this.memeCaptionTimer = 0;
+    memes.cancel();
+
+    this.spawnFloatingText(this.player.x, 2.85, WORLD.PLAYER_Z, 'SECOND CHANCE!', '#4ADE80', 1.2);
+    this.spawnPowerUpBurst(this.player.x, 1.3, WORLD.PLAYER_Z, '#4ADE80');
+    this.spawnPowerUpBurst(this.player.x, 1.3, WORLD.PLAYER_Z, '#FDE047');
+
+    sound.unlock();
+    sound.playRevive();
+    haptics.shieldBreak();
+    sound.startMusic();
+    sound.startAmbience(this.scenarioId);
+    this.emitHud(true);
+    return true;
   }
 
   private spawnRunDust(x: number, sliding = false): void {
@@ -2172,6 +2695,9 @@ export class GameEngine {
       bestScore: this.bestScore,
       bestDistance: this.bestDistance,
       totalCoins: this.totalCoins,
+      canRevive: !this.revivedThisRun && this.totalCoins >= WORLD.REVIVE_COST,
+      revivedThisRun: this.revivedThisRun,
+      reviveCost: WORLD.REVIVE_COST,
       isNewBest: this.isNewBest,
       speedPct: Math.max(0, Math.min(100, speedPct)),
       crashReason: this.player.crashReason,
@@ -2197,6 +2723,7 @@ export class GameEngine {
       },
       timeMode: this.timeMode,
       biomeId: this.biomeId,
+      scenarioId: this.scenarioId,
       outfitId: this.outfitId,
       accessoryId: this.accessoryId,
       milestoneBanner: this.milestoneBanner,

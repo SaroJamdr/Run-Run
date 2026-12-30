@@ -1,9 +1,11 @@
-import { BiomeId } from './types';
+import { BiomeId, ScenarioId, WORLD } from './types';
 
 class SoundEngine {
   private ctx: AudioContext | null = null;
   private muted: boolean = false;
   private musicMuted: boolean = false;
+  private musicVolume: number = 0.75;
+  private sfxVolume: number = 0.85;
   private coinStreak: number = 0;
   private lastCoinTime: number = 0;
 
@@ -14,8 +16,48 @@ class SoundEngine {
   private musicNextNoteTime: number = 0;
   private musicTimerId: number | null = null;
   private musicGain: GainNode | null = null;
+  private sfxGain: GainNode | null = null;
 
   private currentBiome: BiomeId = 'gully';
+
+  // Quiet environment-specific ambient audio bed (river, birds, wind, waves, street hum)
+  private currentScenario: ScenarioId = 'city';
+  private ambientActive: boolean = false;
+  private ambientGain: GainNode | null = null;
+  private ambientFilter: BiquadFilterNode | null = null;
+  private ambientSource: AudioBufferSourceNode | null = null;
+  private ambientLfo: OscillatorNode | null = null;
+  private ambientLfoGain: GainNode | null = null;
+  private ambientCallTimerId: number | null = null;
+
+  constructor() {
+    this.musicVolume = this.loadVolume(WORLD.STORAGE_MUSIC_VOLUME_KEY, 0.75);
+    this.sfxVolume = this.loadVolume(WORLD.STORAGE_SFX_VOLUME_KEY, 0.85);
+    if (this.musicVolume <= 0.001) this.musicMuted = true;
+  }
+
+  private loadVolume(key: string, fallback: number): number {
+    try {
+      const raw = localStorage.getItem(key);
+      if (raw !== null) {
+        const parsed = Number(raw);
+        if (Number.isFinite(parsed)) {
+          return Math.max(0, Math.min(1, parsed));
+        }
+      }
+    } catch {
+      // Ignore storage failures
+    }
+    return fallback;
+  }
+
+  private saveVolume(key: string, value: number): void {
+    try {
+      localStorage.setItem(key, value.toFixed(2));
+    } catch {
+      // Ignore storage failures
+    }
+  }
 
   // Biome-specific musical grooves (Gully, Spice Bazaar, Monsoon Rain, Festival Night)
   private readonly biomeBass: Record<BiomeId, number[]> = {
@@ -80,22 +122,59 @@ class SoundEngine {
     return this.musicMuted;
   }
 
+  public getMusicVolume(): number {
+    return this.musicVolume;
+  }
+
+  public getSfxVolume(): number {
+    return this.sfxVolume;
+  }
+
+  public setMusicVolume(value: number): number {
+    const clamped = Math.max(0, Math.min(1, value));
+    this.musicVolume = clamped;
+    this.musicMuted = clamped <= 0.001;
+    this.saveVolume(WORLD.STORAGE_MUSIC_VOLUME_KEY, clamped);
+    this.syncMusicGain();
+    return clamped;
+  }
+
+  public setSfxVolume(value: number): number {
+    const clamped = Math.max(0, Math.min(1, value));
+    this.sfxVolume = clamped;
+    this.saveVolume(WORLD.STORAGE_SFX_VOLUME_KEY, clamped);
+    this.syncSfxGain();
+    return clamped;
+  }
+
   public toggleMute(): boolean {
     this.muted = !this.muted;
     this.syncMusicGain();
+    this.syncSfxGain();
     return this.muted;
   }
 
   public toggleMusic(): boolean {
     this.musicMuted = !this.musicMuted;
+    if (!this.musicMuted && this.musicVolume <= 0.001) {
+      this.musicVolume = 0.75;
+      this.saveVolume(WORLD.STORAGE_MUSIC_VOLUME_KEY, this.musicVolume);
+    }
     this.syncMusicGain();
     return this.musicMuted;
   }
 
   private syncMusicGain(): void {
     if (!this.musicGain || !this.ctx) return;
-    const target = this.muted || this.musicMuted || !this.musicPlaying ? 0.0001 : 0.22;
-    this.musicGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.05);
+    const effective = this.muted || this.musicMuted || !this.musicPlaying ? 0.0001 : Math.max(0.0001, 0.24 * this.musicVolume);
+    this.musicGain.gain.setTargetAtTime(effective, this.ctx.currentTime, 0.04);
+  }
+
+  private syncSfxGain(): void {
+    if (!this.sfxGain || !this.ctx) return;
+    const effective = this.muted ? 0.0001 : Math.max(0.0001, this.sfxVolume);
+    this.sfxGain.gain.setTargetAtTime(effective, this.ctx.currentTime, 0.03);
+    this.syncAmbientParams();
   }
 
   public unlock(): void {
@@ -108,11 +187,15 @@ class SoundEngine {
       this.musicGain = this.ctx.createGain();
       this.musicGain.gain.value = 0.0001;
       this.musicGain.connect(this.ctx.destination);
+      this.sfxGain = this.ctx.createGain();
+      this.sfxGain.gain.value = this.muted ? 0.0001 : Math.max(0.0001, this.sfxVolume);
+      this.sfxGain.connect(this.ctx.destination);
     }
     if (this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
     }
     this.syncMusicGain();
+    this.syncSfxGain();
   }
 
   public setMusicBpm(bpm: number): void {
@@ -136,8 +219,8 @@ class SoundEngine {
   public pauseMusic(softDuck = true): void {
     if (!this.musicGain || !this.ctx) return;
     if (softDuck && this.musicPlaying) {
-      const target = this.muted || this.musicMuted ? 0.0001 : 0.06;
-      this.musicGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.06);
+      const target = this.muted || this.musicMuted ? 0.0001 : Math.max(0.0001, 0.08 * this.musicVolume);
+      this.musicGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.05);
     } else {
       this.musicPlaying = false;
       this.syncMusicGain();
@@ -159,6 +242,217 @@ class SoundEngine {
     if (this.musicTimerId !== null) {
       window.clearInterval(this.musicTimerId);
       this.musicTimerId = null;
+    }
+  }
+
+  private ensureAmbientNodes(): void {
+    if (!this.ctx || !this.sfxGain || this.ambientGain) return;
+    const ctx = this.ctx;
+
+    // 3-second seamless pink-ish noise buffer for organic wind, river, waves, and street hum
+    const len = ctx.sampleRate * 3;
+    const buffer = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    let b0 = 0;
+    let b1 = 0;
+    let b2 = 0;
+    for (let i = 0; i < len; i++) {
+      const white = Math.random() * 2 - 1;
+      b0 = 0.997 * b0 + white * 0.029;
+      b1 = 0.985 * b1 + white * 0.032;
+      b2 = 0.95 * b2 + white * 0.048;
+      data[i] = Math.max(-1, Math.min(1, (b0 + b1 + b2 + white * 0.06) * 1.4));
+    }
+
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.loop = true;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 500;
+    filter.Q.value = 0.9;
+
+    const gain = ctx.createGain();
+    gain.gain.value = 0.0001;
+
+    const lfo = ctx.createOscillator();
+    lfo.type = 'sine';
+    lfo.frequency.value = 0.2;
+    const lfoGain = ctx.createGain();
+    lfoGain.gain.value = 120;
+
+    lfo.connect(lfoGain);
+    lfoGain.connect(filter.frequency);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.sfxGain);
+
+    src.start();
+    lfo.start();
+
+    this.ambientSource = src;
+    this.ambientFilter = filter;
+    this.ambientGain = gain;
+    this.ambientLfo = lfo;
+    this.ambientLfoGain = lfoGain;
+  }
+
+  private getAmbientProfile(scenario: ScenarioId): {
+    type: BiquadFilterType;
+    freq: number;
+    q: number;
+    lfoHz: number;
+    lfoDepth: number;
+    gain: number;
+  } {
+    switch (scenario) {
+      case 'bridge':
+        // Wide rushing river roar + canyon wind gusts
+        return { type: 'lowpass', freq: 760, q: 0.8, lfoHz: 0.16, lfoDepth: 220, gain: 0.085 };
+      case 'lakeside':
+        // Gentle lapping water waves
+        return { type: 'lowpass', freq: 520, q: 1.0, lfoHz: 0.24, lfoDepth: 190, gain: 0.068 };
+      case 'jungle':
+        // Lush leafy canopy rustle
+        return { type: 'bandpass', freq: 1120, q: 0.7, lfoHz: 0.19, lfoDepth: 260, gain: 0.056 };
+      case 'hillside':
+        // Crisp sweeping mountain wind
+        return { type: 'bandpass', freq: 560, q: 1.35, lfoHz: 0.15, lfoDepth: 210, gain: 0.072 };
+      case 'village':
+        // Warm soft countryside breeze
+        return { type: 'bandpass', freq: 640, q: 0.85, lfoHz: 0.17, lfoDepth: 150, gain: 0.044 };
+      case 'city':
+      default:
+        // Soft distant urban hum
+        return { type: 'lowpass', freq: 360, q: 0.75, lfoHz: 0.09, lfoDepth: 60, gain: 0.046 };
+    }
+  }
+
+  private syncAmbientParams(): void {
+    if (!this.ctx || !this.ambientGain || !this.ambientFilter || !this.ambientLfo || !this.ambientLfoGain) {
+      return;
+    }
+    const now = this.ctx.currentTime;
+    const p = this.getAmbientProfile(this.currentScenario);
+    this.ambientFilter.type = p.type;
+    this.ambientFilter.frequency.setTargetAtTime(p.freq, now, 0.55);
+    this.ambientFilter.Q.setTargetAtTime(p.q, now, 0.45);
+    this.ambientLfo.frequency.setTargetAtTime(p.lfoHz, now, 0.5);
+    this.ambientLfoGain.gain.setTargetAtTime(p.lfoDepth, now, 0.5);
+    const targetGain = this.muted || !this.ambientActive || this.sfxVolume <= 0.001 ? 0.0001 : p.gain;
+    this.ambientGain.gain.setTargetAtTime(targetGain, now, 0.45);
+  }
+
+  private triggerAmbientCall(): void {
+    if (!this.ambientActive || this.muted || this.sfxVolume <= 0.001) return;
+    if (!this.ctx || !this.sfxGain || this.ctx.state !== 'running') return;
+    const sc = this.currentScenario;
+    if (sc !== 'village' && sc !== 'jungle' && sc !== 'hillside' && sc !== 'lakeside') return;
+
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+
+    if (sc === 'village' || sc === 'lakeside') {
+      // Soft two-note bird chirp far in the distance
+      if (Math.random() > 0.65) return;
+      const base = sc === 'village' ? 1950 + Math.random() * 600 : 1450 + Math.random() * 450;
+      for (let i = 0; i < 2; i++) {
+        const t = now + i * 0.13;
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(base + i * 260, t);
+        osc.frequency.exponentialRampToValueAtTime(base + 420 + i * 180, t + 0.075);
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.linearRampToValueAtTime(0.018, t + 0.018);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.095);
+        osc.connect(g);
+        g.connect(this.sfxGain);
+        osc.start(t);
+        osc.stop(t + 0.1);
+      }
+    } else if (sc === 'jungle') {
+      // Tropical wood-bird call or gentle soft cricket pulse
+      if (Math.random() < 0.55) {
+        const freq = 1650 + Math.random() * 900;
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, now);
+        osc.frequency.exponentialRampToValueAtTime(freq * 0.78, now + 0.18);
+        g.gain.setValueAtTime(0.0001, now);
+        g.gain.linearRampToValueAtTime(0.015, now + 0.025);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
+        osc.connect(g);
+        g.connect(this.sfxGain);
+        osc.start(now);
+        osc.stop(now + 0.24);
+      } else {
+        for (let i = 0; i < 3; i++) {
+          const t = now + i * 0.065;
+          const osc = ctx.createOscillator();
+          const g = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(3600 + Math.random() * 250, t);
+          g.gain.setValueAtTime(0.0001, t);
+          g.gain.linearRampToValueAtTime(0.008, t + 0.01);
+          g.gain.exponentialRampToValueAtTime(0.0001, t + 0.045);
+          osc.connect(g);
+          g.connect(this.sfxGain);
+          osc.start(t);
+          osc.stop(t + 0.05);
+        }
+      }
+    } else if (sc === 'hillside') {
+      // Faint distant temple/valley wind-chime harmonic
+      if (Math.random() > 0.42) return;
+      const notes = [880, 1046.5, 1174.66, 1318.51];
+      const f = notes[Math.floor(Math.random() * notes.length)];
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(f, now);
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(0.012, now + 0.03);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.85);
+      osc.connect(g);
+      g.connect(this.sfxGain);
+      osc.start(now);
+      osc.stop(now + 0.9);
+    }
+  }
+
+  public startAmbience(scenario?: ScenarioId): void {
+    if (scenario) this.currentScenario = scenario;
+    this.unlock();
+    if (!this.ctx) return;
+    this.ensureAmbientNodes();
+    this.ambientActive = true;
+    this.syncAmbientParams();
+    if (this.ambientCallTimerId === null) {
+      this.ambientCallTimerId = window.setInterval(() => this.triggerAmbientCall(), 2400);
+    }
+  }
+
+  public setScenarioAmbience(scenario: ScenarioId): void {
+    this.currentScenario = scenario;
+    if (this.ambientActive) {
+      this.syncAmbientParams();
+    }
+  }
+
+  public pauseAmbience(): void {
+    this.ambientActive = false;
+    this.syncAmbientParams();
+  }
+
+  public stopAmbience(): void {
+    this.ambientActive = false;
+    this.syncAmbientParams();
+    if (this.ambientCallTimerId !== null) {
+      window.clearInterval(this.ambientCallTimerId);
+      this.ambientCallTimerId = null;
     }
   }
 
@@ -295,8 +589,12 @@ class SoundEngine {
   }
 
   private getCtx(): AudioContext | null {
-    if (this.muted || !this.ctx || this.ctx.state !== 'running') return null;
+    if (this.muted || this.sfxVolume <= 0.001 || !this.ctx || this.ctx.state !== 'running') return null;
     return this.ctx;
+  }
+
+  private sfxDest(ctx: AudioContext): AudioNode {
+    return this.sfxGain ?? ctx.destination;
   }
 
   public playLaneSwitch(): void {
@@ -315,7 +613,7 @@ class SoundEngine {
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
 
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.sfxDest(ctx));
     osc.start(now);
     osc.stop(now + 0.09);
   }
@@ -343,7 +641,7 @@ class SoundEngine {
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
     noise.connect(filter);
     filter.connect(g);
-    g.connect(ctx.destination);
+    g.connect(this.sfxDest(ctx));
     noise.start(now);
 
     const osc = ctx.createOscillator();
@@ -354,7 +652,7 @@ class SoundEngine {
     oGain.gain.setValueAtTime(0.075, now);
     oGain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
     osc.connect(oGain);
-    oGain.connect(ctx.destination);
+    oGain.connect(this.sfxDest(ctx));
     osc.start(now);
     osc.stop(now + 0.16);
   }
@@ -375,7 +673,7 @@ class SoundEngine {
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
 
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.sfxDest(ctx));
     osc.start(now);
     osc.stop(now + 0.19);
   }
@@ -404,7 +702,7 @@ class SoundEngine {
 
       osc.connect(filter);
       filter.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(this.sfxDest(ctx));
       osc.start(t);
       osc.stop(t + 0.16);
     });
@@ -425,7 +723,7 @@ class SoundEngine {
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
 
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.sfxDest(ctx));
     osc.start(now);
     osc.stop(now + 0.08);
   }
@@ -455,7 +753,7 @@ class SoundEngine {
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
 
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.sfxDest(ctx));
     osc.start(now);
     osc.stop(now + 0.2);
   }
@@ -475,7 +773,7 @@ class SoundEngine {
       gain.gain.linearRampToValueAtTime(0.11, t + 0.015);
       gain.gain.exponentialRampToValueAtTime(0.001, t + 0.26);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(this.sfxDest(ctx));
       osc.start(t);
       osc.stop(t + 0.28);
     });
@@ -494,7 +792,7 @@ class SoundEngine {
     gain.gain.setValueAtTime(0.18, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.sfxDest(ctx));
     osc.start(now);
     osc.stop(now + 0.31);
 
@@ -514,7 +812,7 @@ class SoundEngine {
     nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
     noise.connect(filter);
     filter.connect(nGain);
-    nGain.connect(ctx.destination);
+    nGain.connect(this.sfxDest(ctx));
     noise.start(now);
   }
 
@@ -533,7 +831,7 @@ class SoundEngine {
     gain.gain.linearRampToValueAtTime(0.11, now + 0.015);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.sfxDest(ctx));
     osc.start(now);
     osc.stop(now + 0.2);
   }
@@ -553,7 +851,7 @@ class SoundEngine {
       gain.gain.linearRampToValueAtTime(0.11, t + 0.02);
       gain.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(this.sfxDest(ctx));
       osc.start(t);
       osc.stop(t + 0.32);
     });
@@ -584,7 +882,7 @@ class SoundEngine {
 
     noise.connect(filter);
     filter.connect(nGain);
-    nGain.connect(ctx.destination);
+    nGain.connect(this.sfxDest(ctx));
     noise.start(now);
 
     const osc = ctx.createOscillator();
@@ -597,7 +895,7 @@ class SoundEngine {
     oGain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
 
     osc.connect(oGain);
-    oGain.connect(ctx.destination);
+    oGain.connect(this.sfxDest(ctx));
     osc.start(now);
     osc.stop(now + 0.31);
   }
@@ -617,7 +915,7 @@ class SoundEngine {
       gain.gain.linearRampToValueAtTime(0.09, t + 0.015);
       gain.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(this.sfxDest(ctx));
       osc.start(t);
       osc.stop(t + 0.17);
     });
@@ -647,7 +945,7 @@ class SoundEngine {
     sg.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
     scratch.connect(bp);
     bp.connect(sg);
-    sg.connect(ctx.destination);
+    sg.connect(this.sfxDest(ctx));
     scratch.start(now);
 
     // 2. Classic comedic descending slide-whistle / wah-wah drop
@@ -660,7 +958,7 @@ class SoundEngine {
     wg.gain.linearRampToValueAtTime(0.14, now + 0.12);
     wg.gain.exponentialRampToValueAtTime(0.001, now + 0.58);
     whistle.connect(wg);
-    wg.connect(ctx.destination);
+    wg.connect(this.sfxDest(ctx));
     whistle.start(now + 0.08);
     whistle.stop(now + 0.6);
 
@@ -683,7 +981,7 @@ class SoundEngine {
       g.gain.exponentialRampToValueAtTime(0.001, now + n.t + n.d);
       o.connect(lp);
       lp.connect(g);
-      g.connect(ctx.destination);
+      g.connect(this.sfxDest(ctx));
       o.start(now + n.t);
       o.stop(now + n.t + n.d + 0.02);
     }
@@ -704,7 +1002,7 @@ class SoundEngine {
       gain.gain.linearRampToValueAtTime(0.13, t + 0.01);
       gain.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(this.sfxDest(ctx));
       osc.start(t);
       osc.stop(t + 0.3);
     });
@@ -725,7 +1023,7 @@ class SoundEngine {
       gain.gain.linearRampToValueAtTime(0.11, t + 0.015);
       gain.gain.exponentialRampToValueAtTime(0.001, t + 0.38);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(this.sfxDest(ctx));
       osc.start(t);
       osc.stop(t + 0.4);
     });
@@ -749,7 +1047,7 @@ class SoundEngine {
       g.gain.exponentialRampToValueAtTime(0.001, now + startOffset + 0.085);
       osc.connect(lp);
       lp.connect(g);
-      g.connect(ctx.destination);
+      g.connect(this.sfxDest(ctx));
       osc.start(now + startOffset);
       osc.stop(now + startOffset + 0.09);
     }
@@ -770,7 +1068,7 @@ class SoundEngine {
       gain.gain.linearRampToValueAtTime(0.095, t + 0.012);
       gain.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(this.sfxDest(ctx));
       osc.start(t);
       osc.stop(t + 0.26);
     });
@@ -798,7 +1096,7 @@ class SoundEngine {
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.56);
     osc.connect(lp);
     lp.connect(g);
-    g.connect(ctx.destination);
+    g.connect(this.sfxDest(ctx));
     osc.start(now);
     osc.stop(now + 0.58);
 
@@ -813,7 +1111,7 @@ class SoundEngine {
       og.gain.linearRampToValueAtTime(0.085, t + 0.015);
       og.gain.exponentialRampToValueAtTime(0.001, t + 0.34);
       o.connect(og);
-      og.connect(ctx.destination);
+      og.connect(this.sfxDest(ctx));
       o.start(t);
       o.stop(t + 0.36);
     });
@@ -833,7 +1131,7 @@ class SoundEngine {
     sg.gain.setValueAtTime(0.32, now);
     sg.gain.exponentialRampToValueAtTime(0.001, now + 0.52);
     sub.connect(sg);
-    sg.connect(ctx.destination);
+    sg.connect(this.sfxDest(ctx));
     sub.start(now);
     sub.stop(now + 0.54);
 
@@ -856,7 +1154,7 @@ class SoundEngine {
     ng.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
     noise.connect(bp);
     bp.connect(ng);
-    ng.connect(ctx.destination);
+    ng.connect(this.sfxDest(ctx));
     noise.start(now);
   }
 
@@ -875,7 +1173,7 @@ class SoundEngine {
     g.gain.linearRampToValueAtTime(0.16, now + 0.04);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.58);
     osc.connect(g);
-    g.connect(ctx.destination);
+    g.connect(this.sfxDest(ctx));
     osc.start(now);
     osc.stop(now + 0.6);
 
@@ -888,9 +1186,30 @@ class SoundEngine {
     hg.gain.linearRampToValueAtTime(0.08, now + 0.03);
     hg.gain.exponentialRampToValueAtTime(0.001, now + 0.52);
     harm.connect(hg);
-    hg.connect(ctx.destination);
+    hg.connect(this.sfxDest(ctx));
     harm.start(now);
     harm.stop(now + 0.54);
+  }
+
+  public playRevive(): void {
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const notes = [523.25, 659.25, 783.99, 1046.5];
+    notes.forEach((freq, i) => {
+      const t = now + i * 0.065;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.16, t + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.32);
+      osc.connect(g);
+      g.connect(this.sfxDest(ctx));
+      osc.start(t);
+      osc.stop(t + 0.34);
+    });
   }
 }
 
