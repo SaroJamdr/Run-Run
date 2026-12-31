@@ -380,6 +380,154 @@ export interface SkillsStatus {
   maxUses: number;
 }
 
+export type OncomingSoundKind =
+  | 'bus_horn'
+  | 'truck_horn'
+  | 'tractor_chug'
+  | 'auto_horn'
+  | 'taxi_horn'
+  | 'scooter_beep'
+  | 'bike_rev'
+  | 'cycle_bell'
+  | 'jeep_horn'
+  | 'van_horn'
+  | 'elephant'
+  | 'rhino'
+  | 'cow'
+  | 'buffalo'
+  | 'bullock'
+  | 'yak'
+  | 'dog'
+  | 'goat'
+  | 'deer'
+  | 'horse'
+  | 'goose'
+  | 'boar';
+
+export type OncomingVariant =
+  // City
+  | 'city_bus'
+  | 'city_taxi'
+  | 'city_scooter'
+  | 'city_auto'
+  | 'city_cow'
+  | 'city_dog'
+  // Village
+  | 'village_bus'
+  | 'village_tractor'
+  | 'village_bullock'
+  | 'village_cow'
+  | 'village_buffalo'
+  | 'village_goat'
+  | 'village_cycle'
+  // Jungle
+  | 'jungle_bus'
+  | 'jungle_elephant'
+  | 'jungle_rhino'
+  | 'jungle_boar'
+  | 'jungle_deer'
+  | 'jungle_jeep'
+  // Lakeside
+  | 'lakeside_bus'
+  | 'lakeside_scooter'
+  | 'lakeside_van'
+  | 'lakeside_waterbuffalo'
+  | 'lakeside_goose'
+  | 'lakeside_horse'
+  // Bridge
+  | 'bridge_bus'
+  | 'bridge_truck'
+  | 'bridge_car'
+  | 'bridge_bike'
+  | 'bridge_auto'
+  // Hillside
+  | 'hill_yak'
+  | 'hill_mountain_goat'
+  | 'hill_horse'
+  | 'hill_jeep'
+  | 'hill_bus';
+
+export interface OncomingMeta {
+  label: string;
+  category: 'vehicle' | 'animal';
+  soundKind: OncomingSoundKind;
+  jumpable?: boolean;
+  height?: number;
+  width?: number;
+  depth?: number;
+  speedOffset?: number;
+}
+
+export const ONCOMING_META: Record<OncomingVariant, OncomingMeta> = {
+  city_bus: { label: 'City bus hit', category: 'vehicle', soundKind: 'bus_horn', height: 3.35, width: 0.9, depth: 3.6, speedOffset: 8.6 },
+  city_taxi: { label: 'City taxi hit', category: 'vehicle', soundKind: 'taxi_horn', height: 2.3, width: 0.84, depth: 2.7, speedOffset: 8.2 },
+  city_scooter: { label: 'Delivery scooter hit', category: 'vehicle', soundKind: 'scooter_beep', height: 2.45, width: 0.56, depth: 1.8, speedOffset: 9.2 },
+  city_auto: { label: 'Moving auto hit', category: 'vehicle', soundKind: 'auto_horn', height: 2.75, width: 0.8, depth: 2.2, speedOffset: 7.4 },
+  city_cow: { label: 'Street cow hit', category: 'animal', soundKind: 'cow', height: 2.25, width: 0.78, depth: 2.2, speedOffset: 4.4 },
+  city_dog: { label: 'Stray dog hit', category: 'animal', soundKind: 'dog', jumpable: true, height: 1.12, width: 0.66, depth: 1.25, speedOffset: 7.8 },
+
+  village_bus: { label: 'Village bus hit', category: 'vehicle', soundKind: 'bus_horn', height: 3.4, width: 0.9, depth: 3.6, speedOffset: 8.2 },
+  village_tractor: { label: 'Village tractor hit', category: 'vehicle', soundKind: 'tractor_chug', height: 3.15, width: 0.9, depth: 3.2, speedOffset: 7.4 },
+  village_bullock: { label: 'Bullock cart hit', category: 'animal', soundKind: 'bullock', height: 2.65, width: 0.92, depth: 3.0, speedOffset: 4.8 },
+  village_cow: { label: 'Farm cow hit', category: 'animal', soundKind: 'cow', height: 2.25, width: 0.78, depth: 2.2, speedOffset: 4.2 },
+  village_buffalo: { label: 'Buffalo hit', category: 'animal', soundKind: 'buffalo', height: 2.4, width: 0.84, depth: 2.4, speedOffset: 5.0 },
+  village_goat: { label: 'Goat hit', category: 'animal', soundKind: 'goat', jumpable: true, height: 1.18, width: 0.62, depth: 1.2, speedOffset: 6.4 },
+  village_cycle: { label: 'Village cyclist hit', category: 'vehicle', soundKind: 'cycle_bell', height: 2.45, width: 0.56, depth: 1.7, speedOffset: 6.8 },
+
+  jungle_bus: { label: 'Safari tour bus hit', category: 'vehicle', soundKind: 'bus_horn', height: 3.3, width: 0.9, depth: 3.5, speedOffset: 8.0 },
+  jungle_elephant: { label: 'Charging elephant hit', category: 'animal', soundKind: 'elephant', height: 3.5, width: 0.96, depth: 3.2, speedOffset: 6.2 },
+  jungle_rhino: { label: 'Wild rhino hit', category: 'animal', soundKind: 'rhino', height: 2.55, width: 0.88, depth: 2.8, speedOffset: 7.6 },
+  jungle_boar: { label: 'Wild boar hit', category: 'animal', soundKind: 'boar', jumpable: true, height: 1.16, width: 0.68, depth: 1.4, speedOffset: 8.4 },
+  jungle_deer: { label: 'Spotted deer hit', category: 'animal', soundKind: 'deer', height: 2.35, width: 0.64, depth: 1.9, speedOffset: 8.8 },
+  jungle_jeep: { label: 'Safari jeep hit', category: 'vehicle', soundKind: 'jeep_horn', height: 2.65, width: 0.86, depth: 2.8, speedOffset: 8.6 },
+
+  lakeside_bus: { label: 'Coastal coach bus hit', category: 'vehicle', soundKind: 'bus_horn', height: 3.35, width: 0.9, depth: 3.6, speedOffset: 8.6 },
+  lakeside_scooter: { label: 'Coastal scooter hit', category: 'vehicle', soundKind: 'scooter_beep', height: 2.45, width: 0.56, depth: 1.8, speedOffset: 9.0 },
+  lakeside_van: { label: 'Coastal van hit', category: 'vehicle', soundKind: 'van_horn', height: 2.95, width: 0.86, depth: 2.9, speedOffset: 8.0 },
+  lakeside_waterbuffalo: { label: 'Water buffalo hit', category: 'animal', soundKind: 'buffalo', height: 2.4, width: 0.84, depth: 2.5, speedOffset: 5.0 },
+  lakeside_goose: { label: 'Flock of geese hit', category: 'animal', soundKind: 'goose', jumpable: true, height: 1.1, width: 0.74, depth: 1.25, speedOffset: 6.5 },
+  lakeside_horse: { label: 'Shoreline horse hit', category: 'animal', soundKind: 'horse', height: 2.65, width: 0.7, depth: 2.3, speedOffset: 8.4 },
+
+  bridge_bus: { label: 'Express bus hit', category: 'vehicle', soundKind: 'bus_horn', height: 3.4, width: 0.9, depth: 3.7, speedOffset: 9.2 },
+  bridge_truck: { label: 'Cargo truck hit', category: 'vehicle', soundKind: 'truck_horn', height: 3.45, width: 0.92, depth: 3.8, speedOffset: 8.4 },
+  bridge_car: { label: 'Bridge sedan hit', category: 'vehicle', soundKind: 'taxi_horn', height: 2.25, width: 0.84, depth: 2.7, speedOffset: 9.4 },
+  bridge_bike: { label: 'Sport bike hit', category: 'vehicle', soundKind: 'bike_rev', height: 2.42, width: 0.54, depth: 1.8, speedOffset: 10.2 },
+  bridge_auto: { label: 'Bridge auto hit', category: 'vehicle', soundKind: 'auto_horn', height: 2.75, width: 0.8, depth: 2.2, speedOffset: 7.6 },
+
+  hill_yak: { label: 'Mountain yak hit', category: 'animal', soundKind: 'yak', height: 2.6, width: 0.86, depth: 2.4, speedOffset: 5.6 },
+  hill_mountain_goat: { label: 'Mountain goat hit', category: 'animal', soundKind: 'goat', jumpable: true, height: 1.22, width: 0.62, depth: 1.25, speedOffset: 7.4 },
+  hill_horse: { label: 'Hill pony hit', category: 'animal', soundKind: 'horse', height: 2.55, width: 0.68, depth: 2.2, speedOffset: 7.8 },
+  hill_jeep: { label: 'Mountain jeep hit', category: 'vehicle', soundKind: 'jeep_horn', height: 2.68, width: 0.86, depth: 2.8, speedOffset: 8.4 },
+  hill_bus: { label: 'Hill bus hit', category: 'vehicle', soundKind: 'bus_horn', height: 3.3, width: 0.9, depth: 3.5, speedOffset: 7.8 },
+};
+
+export const ONCOMING_BY_SCENARIO: Record<ScenarioId, { light: OncomingVariant[]; heavy: OncomingVariant[] }> = {
+  city: {
+    light: ['city_scooter', 'city_auto', 'city_dog', 'city_taxi'],
+    heavy: ['city_bus', 'city_bus', 'city_taxi', 'city_cow'],
+  },
+  village: {
+    light: ['village_cycle', 'village_goat', 'village_cow'],
+    heavy: ['village_bus', 'village_tractor', 'village_bullock', 'village_buffalo'],
+  },
+  jungle: {
+    light: ['jungle_deer', 'jungle_boar', 'jungle_jeep'],
+    heavy: ['jungle_elephant', 'jungle_bus', 'jungle_rhino', 'jungle_jeep'],
+  },
+  lakeside: {
+    light: ['lakeside_scooter', 'lakeside_goose', 'lakeside_horse'],
+    heavy: ['lakeside_bus', 'lakeside_van', 'lakeside_waterbuffalo', 'lakeside_horse'],
+  },
+  bridge: {
+    light: ['bridge_bike', 'bridge_auto', 'bridge_car'],
+    heavy: ['bridge_bus', 'bridge_bus', 'bridge_truck', 'bridge_car'],
+  },
+  hillside: {
+    light: ['hill_mountain_goat', 'hill_horse', 'hill_jeep'],
+    heavy: ['hill_bus', 'hill_yak', 'hill_jeep'],
+  },
+};
+
 export interface Obstacle {
   id: number;
   lane: Lane;
@@ -396,8 +544,9 @@ export interface Obstacle {
   smoothX?: number;    // Smooth visual/collision lane position for weaving traffic
   targetLane?: Lane;   // Target lane when moving traffic shifts lanes
   shiftStartZ?: number;// Z distance at which turn signal starts blinking before shifting
-  honked?: boolean;    // Whether horn cue already fired for this approaching vehicle
+  honked?: boolean;    // Whether horn/animal cue already fired for this approaching hazard
   scenario?: ScenarioId;// Environment theme active when spawned so obstacles stay visually consistent
+  variant?: OncomingVariant; // Specific oncoming vehicle or animal for moving hazards
   nearMissAwarded: boolean;
   shattered: boolean;
 }
@@ -518,6 +667,7 @@ export interface PlayerState {
   squash: number;     // Landing/jump squash-and-stretch factor (-1..1)
   crashTimer: number; // Seconds since crash
   crashReason: ObstacleKind | null;
+  crashVariant: OncomingVariant | null;
   invulnTimer: number; // Brief blink after shield breaks
   boostTimer: number;  // Turbo surge after hitting a jump/boost pad
 }
@@ -622,6 +772,7 @@ export interface HudSnapshot {
   reviveCost: number;
   speedPct: number;
   crashReason: ObstacleKind | null;
+  crashVariant: OncomingVariant | null;
   combo: number;
   comboProgress: number; // 0..1 remaining time bar
   nearMissCount: number;

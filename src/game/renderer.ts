@@ -6,6 +6,7 @@ import {
   FloatingText,
   getOutfitById,
   Obstacle,
+  OncomingVariant,
   Particle,
   PowerUp,
   ScenarioId,
@@ -1765,6 +1766,12 @@ export class GameRenderer {
       );
     }
 
+    if (obs.variant && (obs.kind === 'auto_moving' || obs.kind === 'van_moving')) {
+      this.drawOncomingEntity(ctx, obs, obs.variant, x, y, w, h, pBaseL.sy, time, cycle);
+      ctx.restore();
+      return;
+    }
+
     if (obs.scenario && obs.scenario !== 'city') {
       this.drawThemedObstacle(ctx, obs, obs.scenario, cx, halfW, x, y, w, h, pBaseL.sy, time, cycle);
       ctx.restore();
@@ -3039,6 +3046,963 @@ export class GameRenderer {
       ctx.fill();
       void cycle;
     }
+  }
+
+  private drawOncomingEntity(
+    ctx: CanvasRenderingContext2D,
+    obs: Obstacle,
+    variant: OncomingVariant,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    baseY: number,
+    time: number,
+    cycle: number
+  ): void {
+    const strokeW = Math.max(1.6, w * 0.026);
+    const phase = time * 11 + obs.id * 1.7;
+    const trot = Math.sin(phase);
+    const bob = Math.abs(trot) * h * 0.032;
+    const midX = x + w * 0.5;
+    const isSignaling =
+      obs.targetLane !== undefined &&
+      obs.targetLane !== obs.lane &&
+      (obs.shiftStartZ === undefined || obs.z <= obs.shiftStartZ + 12);
+
+    const drawSignal = (sy: number, r: number) => {
+      if (!isSignaling || Math.sin(time * 16) <= -0.2) return;
+      const bx = obs.targetLane! < obs.lane ? x + w * 0.08 : x + w * 0.92;
+      ctx.fillStyle = '#F97316';
+      ctx.beginPath();
+      ctx.arc(bx, sy, r * 1.15, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#FFFBEB';
+      ctx.lineWidth = Math.max(1, r * 0.28);
+      ctx.stroke();
+    };
+
+    const drawLights = (lx: number, rx: number, ly: number, r: number) => {
+      const alpha = 0.22 + cycle * 0.26;
+      ctx.fillStyle = `rgba(254, 249, 195, ${alpha.toFixed(2)})`;
+      ctx.beginPath();
+      ctx.arc(lx, ly, r * 1.85, 0, Math.PI * 2);
+      ctx.arc(rx, ly, r * 1.85, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#0F172A';
+      ctx.beginPath();
+      ctx.arc(lx, ly, r * 1.18, 0, Math.PI * 2);
+      ctx.arc(rx, ly, r * 1.18, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#FEF08A';
+      ctx.beginPath();
+      ctx.arc(lx, ly, r * 0.85, 0, Math.PI * 2);
+      ctx.arc(rx, ly, r * 0.85, 0, Math.PI * 2);
+      ctx.fill();
+      drawSignal(ly, r);
+    };
+
+    const drawMirrors = (my: number, color: string) => {
+      const mw = Math.max(3, w * 0.09);
+      const mh = Math.max(4, h * 0.09);
+      ctx.fillStyle = color;
+      roundRect(ctx, x - mw * 0.9, my, mw, mh, 2);
+      ctx.fill();
+      roundRect(ctx, x + w - mw * 0.1, my, mw, mh, 2);
+      ctx.fill();
+    };
+
+    const drawTwoLegPair = (
+      lx: number,
+      rx: number,
+      topY: number,
+      legW: number,
+      legH: number,
+      legColor: string,
+      hoofColor: string
+    ) => {
+      const liftL = Math.max(0, trot) * legH * 0.28;
+      const liftR = Math.max(0, -trot) * legH * 0.28;
+      ctx.fillStyle = legColor;
+      roundRect(ctx, lx - legW * 0.5, topY, legW, legH - liftL, legW * 0.35);
+      ctx.fill();
+      roundRect(ctx, rx - legW * 0.5, topY, legW, legH - liftR, legW * 0.35);
+      ctx.fill();
+      ctx.fillStyle = hoofColor;
+      ctx.fillRect(lx - legW * 0.5, topY + legH - liftL - legH * 0.16, legW, legH * 0.16);
+      ctx.fillRect(rx - legW * 0.5, topY + legH - liftR - legH * 0.16, legW, legH * 0.16);
+    };
+
+    // ==================== VEHICLES ====================
+    if (
+      variant === 'city_bus' ||
+      variant === 'bridge_bus' ||
+      variant === 'hill_bus' ||
+      variant === 'village_bus' ||
+      variant === 'jungle_bus' ||
+      variant === 'lakeside_bus'
+    ) {
+      const bodyCol =
+        variant === 'city_bus'
+          ? '#DC2626'
+          : variant === 'bridge_bus'
+            ? '#0284C7'
+            : variant === 'hill_bus'
+              ? '#B45309'
+              : variant === 'village_bus'
+                ? '#0F766E'
+                : variant === 'jungle_bus'
+                  ? '#4D7C0F'
+                  : '#0369A1';
+      const stripeCol =
+        variant === 'city_bus'
+          ? '#FDE68A'
+          : variant === 'bridge_bus'
+            ? '#E0F2FE'
+            : variant === 'hill_bus'
+              ? '#FEF3C7'
+              : variant === 'village_bus'
+                ? '#FACC15'
+                : variant === 'jungle_bus'
+                  ? '#ECFCCB'
+                  : '#FFFFFF';
+      const bounce = Math.sin(time * 18 + obs.id) * h * 0.01;
+      const by = y + bounce;
+
+      // Distinct rooftop details per bus type
+      if (variant === 'village_bus' || variant === 'hill_bus') {
+        // Steel roof luggage rack + bundled cargo sacks
+        ctx.strokeStyle = '#334155';
+        ctx.lineWidth = Math.max(1.5, strokeW * 0.8);
+        ctx.strokeRect(x + w * 0.14, by - h * 0.05, w * 0.72, h * 0.09);
+        ctx.fillStyle = '#D97706';
+        roundRect(ctx, x + w * 0.18, by - h * 0.07, w * 0.28, h * 0.1, 3);
+        ctx.fill();
+        ctx.fillStyle = '#1D4ED8';
+        roundRect(ctx, x + w * 0.5, by - h * 0.06, w * 0.3, h * 0.09, 3);
+        ctx.fill();
+      } else if (variant === 'jungle_bus') {
+        // Tan safari canvas canopy roof
+        roundRect(ctx, x + w * 0.04, by - h * 0.03, w * 0.92, h * 0.1, 5);
+        ctx.fillStyle = '#D6B384';
+        ctx.fill();
+        ctx.strokeStyle = '#3F2715';
+        ctx.lineWidth = strokeW;
+        ctx.stroke();
+      } else if (variant === 'lakeside_bus') {
+        // Dual surfboards strapped to coach roof
+        ctx.fillStyle = '#F59E0B';
+        ctx.beginPath();
+        ctx.ellipse(midX - w * 0.15, by - h * 0.01, w * 0.2, Math.max(3, h * 0.04), 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#22D3EE';
+        ctx.beginPath();
+        ctx.ellipse(midX + w * 0.16, by - h * 0.01, w * 0.18, Math.max(3, h * 0.04), 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Side mirrors
+      drawMirrors(by + h * 0.32, '#1E293B');
+      // Rounded tall bus front
+      roundRect(ctx, x + w * 0.02, by + h * 0.02, w * 0.96, h * 0.88, Math.max(6, w * 0.14));
+      ctx.fillStyle = bodyCol;
+      ctx.fill();
+      ctx.strokeStyle = '#0F172A';
+      ctx.lineWidth = strokeW;
+      ctx.stroke();
+
+      // Cream/accent upper window band
+      roundRect(ctx, x + w * 0.05, by + h * 0.13, w * 0.9, h * 0.42, Math.max(4, w * 0.08));
+      ctx.fillStyle = stripeCol;
+      ctx.fill();
+
+      // Glowing amber route destination display on top
+      roundRect(ctx, x + w * 0.18, by + h * 0.05, w * 0.64, h * 0.08, 3);
+      ctx.fillStyle = '#0F172A';
+      ctx.fill();
+      ctx.fillStyle = variant === 'lakeside_bus' ? '#38BDF8' : variant === 'jungle_bus' ? '#A3E635' : '#F59E0B';
+      for (let i = 0; i < 6; i++) {
+        ctx.fillRect(x + w * (0.24 + i * 0.09), by + h * 0.075, w * 0.06, Math.max(2, h * 0.03));
+      }
+
+      // Twin panoramic windshields with diagonal glare
+      roundRect(ctx, x + w * 0.09, by + h * 0.17, w * 0.39, h * 0.33, 3);
+      ctx.fillStyle = '#0F172A';
+      ctx.fill();
+      roundRect(ctx, x + w * 0.52, by + h * 0.17, w * 0.39, h * 0.33, 3);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(186, 230, 253, 0.32)';
+      ctx.fillRect(x + w * 0.12, by + h * 0.19, w * 0.12, h * 0.28);
+      ctx.fillRect(x + w * 0.55, by + h * 0.19, w * 0.12, h * 0.28);
+
+      // Decorative marigold garland on village bus
+      if (variant === 'village_bus') {
+        ctx.strokeStyle = '#F97316';
+        ctx.lineWidth = Math.max(2, w * 0.038);
+        ctx.beginPath();
+        ctx.moveTo(x + w * 0.1, by + h * 0.58);
+        ctx.quadraticCurveTo(midX, by + h * 0.72, x + w * 0.9, by + h * 0.58);
+        ctx.stroke();
+      } else {
+        // Center destination accent stripe
+        ctx.fillStyle = stripeCol;
+        ctx.fillRect(x + w * 0.03, by + h * 0.56, w * 0.94, h * 0.06);
+      }
+
+      // Grille
+      ctx.fillStyle = '#1E293B';
+      roundRect(ctx, x + w * 0.28, by + h * 0.66, w * 0.44, h * 0.14, 3);
+      ctx.fill();
+      // Wide bumper & dual wheels
+      ctx.fillStyle = variant === 'jungle_bus' ? '#334155' : '#94A3B8';
+      roundRect(ctx, x - w * 0.01, by + h * 0.81, w * 1.02, h * 0.09, 3);
+      ctx.fill();
+      ctx.fillStyle = '#0F172A';
+      ctx.fillRect(x + w * 0.06, baseY - h * 0.12, w * 0.19, h * 0.12);
+      ctx.fillRect(x + w * 0.75, baseY - h * 0.12, w * 0.19, h * 0.12);
+      drawLights(x + w * 0.15, x + w * 0.85, by + h * 0.71, Math.max(3, w * 0.072));
+      return;
+    }
+
+    if (variant === 'bridge_truck') {
+      // Distinct cargo container behind lower narrower truck cab
+      roundRect(ctx, x, y, w, h * 0.62, 4);
+      ctx.fillStyle = '#E2E8F0';
+      ctx.fill();
+      ctx.strokeStyle = '#334155';
+      ctx.lineWidth = strokeW;
+      ctx.stroke();
+      // Orange clearance lights along container top
+      ctx.fillStyle = '#F59E0B';
+      for (let i = 0; i < 3; i++) {
+        ctx.beginPath();
+        ctx.arc(x + w * (0.2 + i * 0.3), y + h * 0.05, Math.max(2, w * 0.032), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // Corrugated vertical slats
+      ctx.strokeStyle = 'rgba(71, 85, 105, 0.35)';
+      ctx.lineWidth = 1.2;
+      for (let i = 1; i <= 4; i++) {
+        ctx.beginPath();
+        ctx.moveTo(x + (i / 5) * w, y + h * 0.1);
+        ctx.lineTo(x + (i / 5) * w, y + h * 0.36);
+        ctx.stroke();
+      }
+      // Lower bright amber cab
+      drawMirrors(y + h * 0.44, '#0F172A');
+      roundRect(ctx, x + w * 0.06, y + h * 0.34, w * 0.88, h * 0.56, 6);
+      ctx.fillStyle = '#D97706';
+      ctx.fill();
+      ctx.strokeStyle = '#0F172A';
+      ctx.lineWidth = strokeW;
+      ctx.stroke();
+      // Cab windshield
+      roundRect(ctx, x + w * 0.12, y + h * 0.39, w * 0.76, h * 0.22, 3);
+      ctx.fillStyle = '#0F172A';
+      ctx.fill();
+      // Heavy chrome grille
+      ctx.fillStyle = '#CBD5E1';
+      roundRect(ctx, x + w * 0.26, y + h * 0.65, w * 0.48, h * 0.17, 3);
+      ctx.fill();
+      ctx.fillStyle = '#1E293B';
+      for (let i = 0; i < 3; i++) {
+        ctx.fillRect(x + w * 0.3, y + h * (0.68 + i * 0.045), w * 0.4, Math.max(1.5, h * 0.02));
+      }
+      ctx.fillStyle = '#0F172A';
+      ctx.fillRect(x + w * 0.08, baseY - h * 0.12, w * 0.2, h * 0.12);
+      ctx.fillRect(x + w * 0.72, baseY - h * 0.12, w * 0.2, h * 0.12);
+      drawLights(x + w * 0.17, x + w * 0.83, y + h * 0.72, Math.max(3, w * 0.07));
+      return;
+    }
+
+    if (variant === 'city_taxi' || variant === 'bridge_car') {
+      const isTaxi = variant === 'city_taxi';
+      const bodyCol = isTaxi ? '#FACC15' : '#2563EB';
+      const roofCol = isTaxi ? '#0F172A' : '#3B82F6';
+      const by = y + Math.sin(time * 20 + obs.id) * h * 0.01;
+      // Low sedan silhouette: narrow greenhouse roof sloping down into wide fenders/hood!
+      drawMirrors(by + h * 0.42, bodyCol);
+      ctx.fillStyle = roofCol;
+      ctx.beginPath();
+      ctx.moveTo(x + w * 0.18, by + h * 0.14);
+      ctx.lineTo(x + w * 0.82, by + h * 0.14);
+      ctx.lineTo(x + w * 0.9, by + h * 0.48);
+      ctx.lineTo(x + w * 0.1, by + h * 0.48);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#0F172A';
+      ctx.lineWidth = strokeW;
+      ctx.stroke();
+
+      // Sloped windshield
+      ctx.fillStyle = '#0F172A';
+      ctx.beginPath();
+      ctx.moveTo(x + w * 0.22, by + h * 0.2);
+      ctx.lineTo(x + w * 0.78, by + h * 0.2);
+      ctx.lineTo(x + w * 0.84, by + h * 0.46);
+      ctx.lineTo(x + w * 0.16, by + h * 0.46);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = 'rgba(186, 230, 253, 0.32)';
+      ctx.fillRect(x + w * 0.25, by + h * 0.22, w * 0.14, h * 0.2);
+
+      // Taxi roof sign
+      if (isTaxi) {
+        roundRect(ctx, midX - w * 0.16, by + h * 0.02, w * 0.32, h * 0.12, 3);
+        ctx.fillStyle = '#FEF08A';
+        ctx.fill();
+        ctx.strokeStyle = '#0F172A';
+        ctx.lineWidth = Math.max(1.2, strokeW * 0.7);
+        ctx.stroke();
+      }
+
+      // Wide front hood & bumper
+      roundRect(ctx, x + w * 0.02, by + h * 0.45, w * 0.96, h * 0.43, Math.max(5, w * 0.1));
+      ctx.fillStyle = bodyCol;
+      ctx.fill();
+      ctx.strokeStyle = '#0F172A';
+      ctx.lineWidth = strokeW;
+      ctx.stroke();
+      // Grille + license plate
+      ctx.fillStyle = '#1E293B';
+      roundRect(ctx, x + w * 0.27, by + h * 0.62, w * 0.46, h * 0.13, 3);
+      ctx.fill();
+      ctx.fillStyle = '#F8FAFC';
+      ctx.fillRect(midX - w * 0.14, by + h * 0.77, w * 0.28, h * 0.08);
+      // Tires
+      ctx.fillStyle = '#0F172A';
+      ctx.fillRect(x + w * 0.06, baseY - h * 0.14, w * 0.2, h * 0.14);
+      ctx.fillRect(x + w * 0.74, baseY - h * 0.14, w * 0.2, h * 0.14);
+      drawLights(x + w * 0.16, x + w * 0.84, by + h * 0.6, Math.max(3, w * 0.072));
+      return;
+    }
+
+    if (variant === 'city_auto' || variant === 'bridge_auto') {
+      // Classic rounded 3-wheeler auto-rickshaw with single center front wheel!
+      const topCol = variant === 'city_auto' ? '#15803D' : '#0F766E';
+      const by = y + Math.sin(time * 22 + obs.id) * h * 0.012;
+      // Arched canopy roof
+      ctx.fillStyle = '#FACC15';
+      ctx.beginPath();
+      ctx.arc(midX, by + h * 0.36, w * 0.44, Math.PI, 0);
+      ctx.lineTo(x + w * 0.94, by + h * 0.56);
+      ctx.lineTo(x + w * 0.06, by + h * 0.56);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#0F172A';
+      ctx.lineWidth = strokeW;
+      ctx.stroke();
+      // Windshield
+      roundRect(ctx, x + w * 0.16, by + h * 0.22, w * 0.68, h * 0.26, 4);
+      ctx.fillStyle = '#0F172A';
+      ctx.fill();
+      // Rounded nose shell
+      roundRect(ctx, x + w * 0.06, by + h * 0.48, w * 0.88, h * 0.36, Math.max(6, w * 0.2));
+      ctx.fillStyle = topCol;
+      ctx.fill();
+      ctx.stroke();
+      // Center headlight + yellow fender over single front wheel
+      ctx.fillStyle = '#FACC15';
+      ctx.fillRect(midX - w * 0.12, by + h * 0.72, w * 0.24, h * 0.14);
+      ctx.fillStyle = '#0F172A';
+      ctx.fillRect(midX - w * 0.1, baseY - h * 0.18, w * 0.2, h * 0.18);
+      ctx.fillStyle = '#FEF08A';
+      ctx.beginPath();
+      ctx.arc(midX, by + h * 0.62, Math.max(3.5, w * 0.1), 0, Math.PI * 2);
+      ctx.fill();
+      drawSignal(by + h * 0.58, Math.max(3, w * 0.08));
+      return;
+    }
+
+    if (
+      variant === 'city_scooter' ||
+      variant === 'lakeside_scooter' ||
+      variant === 'bridge_bike' ||
+      variant === 'village_cycle'
+    ) {
+      const lean = isSignaling ? (obs.targetLane! < obs.lane ? -0.1 : 0.1) : Math.sin(time * 6 + obs.id) * 0.03;
+      ctx.save();
+      ctx.translate(midX, baseY);
+      ctx.rotate(lean);
+      ctx.translate(-midX, -baseY);
+      const isBike = variant === 'bridge_bike';
+      const isCycle = variant === 'village_cycle';
+      const fairingCol =
+        variant === 'city_scooter' ? '#F97316' : variant === 'lakeside_scooter' ? '#0EA5E9' : isBike ? '#E11D48' : '#16A34A';
+
+      // Rider torso & helmet
+      const helmetCol = isCycle ? '#FDE68A' : isBike ? '#0F172A' : '#F8FAFC';
+      ctx.fillStyle = isCycle ? '#D97706' : isBike ? '#1E293B' : '#0284C7';
+      roundRect(ctx, midX - w * 0.3, y + h * 0.24, w * 0.6, h * 0.32, Math.max(4, w * 0.14));
+      ctx.fill();
+      // Helmet/head
+      ctx.fillStyle = helmetCol;
+      ctx.beginPath();
+      ctx.arc(midX, y + h * 0.14, Math.max(5, w * 0.24), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#0F172A';
+      ctx.lineWidth = Math.max(1.2, strokeW * 0.7);
+      ctx.stroke();
+      if (!isCycle) {
+        // Dark visor
+        ctx.fillStyle = '#0F172A';
+        ctx.fillRect(midX - w * 0.17, y + h * 0.11, w * 0.34, h * 0.07);
+      }
+      // Handlebars
+      ctx.strokeStyle = '#0F172A';
+      ctx.lineWidth = Math.max(2.5, w * 0.08);
+      ctx.beginPath();
+      ctx.moveTo(x + w * 0.06, y + h * 0.39);
+      ctx.lineTo(x + w * 0.94, y + h * 0.39);
+      ctx.stroke();
+      // Front fairing / mudguard
+      if (isCycle) {
+        ctx.strokeStyle = '#334155';
+        ctx.lineWidth = Math.max(2, w * 0.06);
+        ctx.beginPath();
+        ctx.moveTo(midX, y + h * 0.39);
+        ctx.lineTo(midX, baseY - h * 0.1);
+        ctx.stroke();
+        // Little wicker front basket
+        ctx.fillStyle = '#D97706';
+        roundRect(ctx, midX - w * 0.22, y + h * 0.43, w * 0.44, h * 0.16, 3);
+        ctx.fill();
+      } else {
+        roundRect(ctx, midX - w * 0.28, y + h * 0.44, w * 0.56, h * 0.34, Math.max(5, w * 0.14));
+        ctx.fillStyle = fairingCol;
+        ctx.fill();
+        ctx.strokeStyle = '#0F172A';
+        ctx.lineWidth = Math.max(1.2, strokeW * 0.7);
+        ctx.stroke();
+        // Glowing round headlight
+        ctx.fillStyle = '#FEF08A';
+        ctx.beginPath();
+        ctx.arc(midX, y + h * 0.52, Math.max(3.5, w * 0.12), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // Single narrow front tire
+      ctx.fillStyle = '#0F172A';
+      roundRect(ctx, midX - w * 0.12, baseY - h * 0.28, w * 0.24, h * 0.28, Math.max(3, w * 0.08));
+      ctx.fill();
+      drawSignal(y + h * 0.48, Math.max(3, w * 0.08));
+      ctx.restore();
+      return;
+    }
+
+    if (variant === 'village_tractor') {
+      const chug = Math.sin(time * 24 + obs.id) * h * 0.015;
+      const by = y + chug;
+      // Wide knobby rear tires poking out clearly on both sides!
+      ctx.fillStyle = '#0F172A';
+      roundRect(ctx, x - w * 0.03, by + h * 0.48, w * 0.25, h * 0.52, 4);
+      ctx.fill();
+      roundRect(ctx, x + w * 0.78, by + h * 0.48, w * 0.25, h * 0.52, 4);
+      ctx.fill();
+      // Mudguards
+      ctx.fillStyle = '#B91C1C';
+      ctx.fillRect(x - w * 0.04, by + h * 0.44, w * 0.28, h * 0.08);
+      ctx.fillRect(x + w * 0.76, by + h * 0.44, w * 0.28, h * 0.08);
+      // High narrow driver canopy & exhaust stack
+      ctx.fillStyle = '#1E293B';
+      ctx.fillRect(x + w * 0.28, by + h * 0.02, w * 0.08, h * 0.34);
+      roundRect(ctx, x + w * 0.24, by + h * 0.08, w * 0.52, h * 0.36, 4);
+      ctx.fillStyle = '#15803D';
+      ctx.fill();
+      ctx.strokeStyle = '#0F172A';
+      ctx.lineWidth = strokeW;
+      ctx.stroke();
+      ctx.fillStyle = '#0F172A';
+      ctx.fillRect(x + w * 0.3, by + h * 0.14, w * 0.4, h * 0.2);
+      // Tapered narrow red/green engine hood
+      ctx.fillStyle = '#DC2626';
+      ctx.beginPath();
+      ctx.moveTo(x + w * 0.3, by + h * 0.38);
+      ctx.lineTo(x + w * 0.7, by + h * 0.38);
+      ctx.lineTo(x + w * 0.74, by + h * 0.74);
+      ctx.lineTo(x + w * 0.26, by + h * 0.74);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Vertical grille slats & front wheels
+      ctx.fillStyle = '#FDE047';
+      ctx.fillRect(x + w * 0.34, by + h * 0.44, w * 0.32, h * 0.24);
+      ctx.fillStyle = '#0F172A';
+      ctx.fillRect(x + w * 0.25, baseY - h * 0.24, w * 0.14, h * 0.24);
+      ctx.fillRect(x + w * 0.61, baseY - h * 0.24, w * 0.14, h * 0.24);
+      // Side round headlamps
+      drawLights(x + w * 0.16, x + w * 0.84, by + h * 0.52, Math.max(3.5, w * 0.075));
+      return;
+    }
+
+    if (variant === 'jungle_jeep' || variant === 'hill_jeep' || variant === 'lakeside_van') {
+      const isVan = variant === 'lakeside_van';
+      const bodyCol = variant === 'jungle_jeep' ? '#4D7C0F' : variant === 'hill_jeep' ? '#B91C1C' : '#0284C7';
+      const by = y + Math.sin(time * 20 + obs.id) * h * 0.012;
+      if (isVan) {
+        roundRect(ctx, x + w * 0.06, by + h * 0.04, w * 0.88, h * 0.84, 7);
+        ctx.fillStyle = '#E0F2FE';
+        ctx.fill();
+        ctx.strokeStyle = '#082F49';
+        ctx.lineWidth = strokeW;
+        ctx.stroke();
+        ctx.fillStyle = bodyCol;
+        roundRect(ctx, x + w * 0.06, by + h * 0.48, w * 0.88, h * 0.4, 5);
+        ctx.fill();
+        ctx.fillStyle = '#0F172A';
+        roundRect(ctx, x + w * 0.12, by + h * 0.14, w * 0.76, h * 0.3, 4);
+        ctx.fill();
+        // Surfboard strapped on top!
+        ctx.fillStyle = '#F59E0B';
+        ctx.beginPath();
+        ctx.ellipse(midX, by + h * 0.02, w * 0.24, Math.max(3, h * 0.045), 0, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        // Rugged open-frame Jeep with wide fenders & bullbar
+        roundRect(ctx, x + w * 0.14, by + h * 0.04, w * 0.72, h * 0.44, 4);
+        ctx.fillStyle = '#1E293B';
+        ctx.fill();
+        ctx.strokeStyle = '#0F172A';
+        ctx.lineWidth = strokeW;
+        ctx.stroke();
+        // Luggage roof rack
+        ctx.strokeStyle = '#64748B';
+        ctx.lineWidth = Math.max(1.5, strokeW * 0.8);
+        ctx.strokeRect(x + w * 0.18, by - h * 0.03, w * 0.64, h * 0.09);
+        // Flat windshield
+        ctx.fillStyle = 'rgba(186, 230, 253, 0.32)';
+        ctx.fillRect(x + w * 0.18, by + h * 0.1, w * 0.64, h * 0.28);
+        // Wide Jeep hood & fenders
+        roundRect(ctx, x + w * 0.02, by + h * 0.44, w * 0.96, h * 0.42, 4);
+        ctx.fillStyle = bodyCol;
+        ctx.fill();
+        ctx.stroke();
+        // Classic 7-slot jeep grille
+        ctx.fillStyle = '#0F172A';
+        for (let i = 0; i < 5; i++) {
+          ctx.fillRect(x + w * (0.31 + i * 0.08), by + h * 0.5, w * 0.045, h * 0.22);
+        }
+        // Steel bull-bar
+        ctx.strokeStyle = '#0F172A';
+        ctx.lineWidth = Math.max(2.5, w * 0.045);
+        ctx.strokeRect(x + w * 0.16, by + h * 0.62, w * 0.68, h * 0.22);
+      }
+      ctx.fillStyle = '#0F172A';
+      ctx.fillRect(x + w * 0.05, baseY - h * 0.18, w * 0.21, h * 0.18);
+      ctx.fillRect(x + w * 0.74, baseY - h * 0.18, w * 0.21, h * 0.18);
+      drawLights(x + w * 0.18, x + w * 0.82, by + h * 0.58, Math.max(3.5, w * 0.08));
+      return;
+    }
+
+    // ==================== ANIMALS ====================
+    if (variant === 'jungle_elephant') {
+      const earFlap = Math.sin(time * 5 + obs.id) * w * 0.06;
+      const trunkSway = Math.sin(time * 6 + obs.id) * w * 0.08;
+      // Huge stomping pillar legs
+      drawTwoLegPair(x + w * 0.28, x + w * 0.72, y + h * 0.62, w * 0.2, h * 0.38, '#57534E', '#A8A29E');
+      // Round grey torso/shoulders
+      ctx.fillStyle = '#64748B';
+      ctx.beginPath();
+      ctx.ellipse(midX, y + h * 0.48 - bob, w * 0.42, h * 0.34, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // Flapping broad ears
+      ctx.fillStyle = '#475569';
+      ctx.beginPath();
+      ctx.ellipse(x + w * 0.12 - earFlap, y + h * 0.32 - bob, w * 0.2, h * 0.22, -0.25, 0, Math.PI * 2);
+      ctx.ellipse(x + w * 0.88 + earFlap, y + h * 0.32 - bob, w * 0.2, h * 0.22, 0.25, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#94A3B8';
+      ctx.beginPath();
+      ctx.ellipse(x + w * 0.14 - earFlap, y + h * 0.32 - bob, w * 0.11, h * 0.14, -0.25, 0, Math.PI * 2);
+      ctx.ellipse(x + w * 0.86 + earFlap, y + h * 0.32 - bob, w * 0.11, h * 0.14, 0.25, 0, Math.PI * 2);
+      ctx.fill();
+      // High domed head
+      ctx.fillStyle = '#64748B';
+      ctx.beginPath();
+      ctx.ellipse(midX, y + h * 0.26 - bob, w * 0.32, h * 0.26, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#1E293B';
+      ctx.lineWidth = strokeW;
+      ctx.stroke();
+      // Expressive eyes
+      ctx.fillStyle = '#0F172A';
+      ctx.beginPath();
+      ctx.arc(midX - w * 0.14, y + h * 0.25 - bob, Math.max(2, w * 0.045), 0, Math.PI * 2);
+      ctx.arc(midX + w * 0.14, y + h * 0.25 - bob, Math.max(2, w * 0.045), 0, Math.PI * 2);
+      ctx.fill();
+      // Curved ivory tusks
+      ctx.fillStyle = '#FEF3C7';
+      ctx.beginPath();
+      ctx.moveTo(midX - w * 0.14, y + h * 0.38 - bob);
+      ctx.quadraticCurveTo(midX - w * 0.3, y + h * 0.52 - bob, midX - w * 0.22, y + h * 0.62 - bob);
+      ctx.lineTo(midX - w * 0.1, y + h * 0.44 - bob);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(midX + w * 0.14, y + h * 0.38 - bob);
+      ctx.quadraticCurveTo(midX + w * 0.3, y + h * 0.52 - bob, midX + w * 0.22, y + h * 0.62 - bob);
+      ctx.lineTo(midX + w * 0.1, y + h * 0.44 - bob);
+      ctx.closePath();
+      ctx.fill();
+      // Swinging trunk
+      ctx.strokeStyle = '#475569';
+      ctx.lineWidth = Math.max(6, w * 0.18);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(midX, y + h * 0.32 - bob);
+      ctx.quadraticCurveTo(midX + trunkSway, y + h * 0.56 - bob, midX + trunkSway * 1.2, y + h * 0.72 - bob);
+      ctx.stroke();
+      return;
+    }
+
+    if (variant === 'jungle_rhino') {
+      drawTwoLegPair(x + w * 0.3, x + w * 0.7, y + h * 0.66, w * 0.2, h * 0.34, '#334155', '#1E293B');
+      ctx.fillStyle = '#475569';
+      ctx.beginPath();
+      ctx.ellipse(midX, y + h * 0.48 - bob, w * 0.44, h * 0.36, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#1E293B';
+      ctx.lineWidth = strokeW;
+      ctx.stroke();
+      // Lower armored head
+      ctx.fillStyle = '#64748B';
+      ctx.beginPath();
+      ctx.ellipse(midX, y + h * 0.42 - bob, w * 0.3, h * 0.24, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Small ears
+      ctx.beginPath();
+      ctx.ellipse(midX - w * 0.24, y + h * 0.2 - bob, w * 0.06, h * 0.1, -0.35, 0, Math.PI * 2);
+      ctx.ellipse(midX + w * 0.24, y + h * 0.2 - bob, w * 0.06, h * 0.1, 0.35, 0, Math.PI * 2);
+      ctx.fill();
+      // Prominent front horn!
+      ctx.fillStyle = '#E2E8F0';
+      ctx.beginPath();
+      ctx.moveTo(midX - w * 0.1, y + h * 0.46 - bob);
+      ctx.lineTo(midX, y + h * 0.08 - bob);
+      ctx.lineTo(midX + w * 0.1, y + h * 0.46 - bob);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#0F172A';
+      ctx.beginPath();
+      ctx.arc(midX - w * 0.16, y + h * 0.38 - bob, Math.max(2, w * 0.04), 0, Math.PI * 2);
+      ctx.arc(midX + w * 0.16, y + h * 0.38 - bob, Math.max(2, w * 0.04), 0, Math.PI * 2);
+      ctx.fill();
+      return;
+    }
+
+    if (variant === 'village_bullock') {
+      // Twin oxen side-by-side under a wooden yoke pulling a loaded wooden cart!
+      roundRect(ctx, x + w * 0.06, y + h * 0.06, w * 0.88, h * 0.56, 6);
+      ctx.fillStyle = '#92400E';
+      ctx.fill();
+      ctx.strokeStyle = '#451A03';
+      ctx.lineWidth = strokeW;
+      ctx.stroke();
+      // Hay/grain sacks piled on top of cart
+      ctx.fillStyle = '#FDE047';
+      ctx.beginPath();
+      ctx.ellipse(midX, y + h * 0.1, w * 0.4, h * 0.14, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // Wooden yoke bar across both oxen
+      ctx.fillStyle = '#713F12';
+      ctx.fillRect(x + w * 0.08, y + h * 0.42 - bob * 0.5, w * 0.84, Math.max(4, h * 0.07));
+      // Twin white/tan oxen walking in front
+      for (const ox of [x + w * 0.27, x + w * 0.73]) {
+        const legOff = ox < midX ? 1 : -1;
+        ctx.fillStyle = '#F1F5F9';
+        roundRect(ctx, ox - w * 0.16, y + h * 0.52 - bob, w * 0.32, h * 0.44, 6);
+        ctx.fill();
+        ctx.fillStyle = '#CBD5E1';
+        ctx.fillRect(ox - w * 0.14, baseY - h * 0.16 + legOff * trot * h * 0.03, w * 0.1, h * 0.16);
+        ctx.fillRect(ox + w * 0.04, baseY - h * 0.16 - legOff * trot * h * 0.03, w * 0.1, h * 0.16);
+        // Ox head & curved horns
+        ctx.fillStyle = '#F8FAFC';
+        ctx.beginPath();
+        ctx.ellipse(ox, y + h * 0.48 - bob, w * 0.15, h * 0.14, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#78350F';
+        ctx.lineWidth = Math.max(2, w * 0.032);
+        ctx.beginPath();
+        ctx.arc(ox, y + h * 0.42 - bob, w * 0.17, Math.PI * 1.15, Math.PI * 1.85);
+        ctx.stroke();
+        ctx.fillStyle = '#FDA4AF';
+        ctx.beginPath();
+        ctx.ellipse(ox, y + h * 0.55 - bob, w * 0.09, h * 0.05, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      return;
+    }
+
+    if (
+      variant === 'city_cow' ||
+      variant === 'village_cow' ||
+      variant === 'village_buffalo' ||
+      variant === 'lakeside_waterbuffalo' ||
+      variant === 'hill_yak'
+    ) {
+      const isYak = variant === 'hill_yak';
+      const isBuff = variant === 'village_buffalo' || variant === 'lakeside_waterbuffalo';
+      const coatCol = isYak ? '#291709' : isBuff ? '#1E293B' : variant === 'city_cow' ? '#F8FAFC' : '#D97706';
+      const muzzleCol = isYak ? '#E2E8F0' : isBuff ? '#475569' : '#FDA4AF';
+      const hornCol = isYak ? '#FEF3C7' : isBuff ? '#94A3B8' : '#78350F';
+
+      drawTwoLegPair(x + w * 0.28, x + w * 0.72, y + h * 0.62, w * 0.16, h * 0.38, coatCol, '#0F172A');
+      // Body / shaggy yak skirt
+      ctx.fillStyle = coatCol;
+      ctx.beginPath();
+      ctx.ellipse(midX, y + h * 0.48 - bob, w * 0.4, h * 0.32, 0, 0, Math.PI * 2);
+      ctx.fill();
+      if (variant === 'city_cow') {
+        // Brown/black cow patches
+        ctx.fillStyle = '#451A03';
+        ctx.beginPath();
+        ctx.ellipse(midX - w * 0.18, y + h * 0.42 - bob, w * 0.14, h * 0.1, 0.3, 0, Math.PI * 2);
+        ctx.ellipse(midX + w * 0.2, y + h * 0.56 - bob, w * 0.12, h * 0.08, -0.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      if (isYak) {
+        // Red braided bell collar
+        ctx.fillStyle = '#DC2626';
+        ctx.fillRect(midX - w * 0.24, y + h * 0.52 - bob, w * 0.48, Math.max(4, h * 0.06));
+        ctx.fillStyle = '#FACC15';
+        ctx.beginPath();
+        ctx.arc(midX, y + h * 0.6 - bob, Math.max(3, w * 0.07), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // Curved sweeping horns
+      ctx.strokeStyle = hornCol;
+      ctx.lineWidth = Math.max(2.5, w * 0.065);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(midX - w * 0.18, y + h * 0.22 - bob);
+      ctx.quadraticCurveTo(midX - w * 0.46, y + h * 0.18 - bob, midX - w * (isBuff || isYak ? 0.36 : 0.28), y + h * 0.04 - bob);
+      ctx.moveTo(midX + w * 0.18, y + h * 0.22 - bob);
+      ctx.quadraticCurveTo(midX + w * 0.46, y + h * 0.18 - bob, midX + w * (isBuff || isYak ? 0.36 : 0.28), y + h * 0.04 - bob);
+      ctx.stroke();
+      // Floppy ears
+      ctx.fillStyle = coatCol;
+      ctx.beginPath();
+      ctx.ellipse(midX - w * 0.28, y + h * 0.3 - bob, w * 0.14, h * 0.06, -0.3, 0, Math.PI * 2);
+      ctx.ellipse(midX + w * 0.28, y + h * 0.3 - bob, w * 0.14, h * 0.06, 0.3, 0, Math.PI * 2);
+      ctx.fill();
+      // Head
+      ctx.fillStyle = coatCol;
+      ctx.beginPath();
+      ctx.ellipse(midX, y + h * 0.32 - bob, w * 0.26, h * 0.22, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#0F172A';
+      ctx.lineWidth = Math.max(1.2, strokeW * 0.7);
+      ctx.stroke();
+      // Broad snout & nostrils
+      ctx.fillStyle = muzzleCol;
+      ctx.beginPath();
+      ctx.ellipse(midX, y + h * 0.43 - bob, w * 0.19, h * 0.11, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#0F172A';
+      ctx.beginPath();
+      ctx.arc(midX - w * 0.07, y + h * 0.43 - bob, Math.max(1.8, w * 0.032), 0, Math.PI * 2);
+      ctx.arc(midX + w * 0.07, y + h * 0.43 - bob, Math.max(1.8, w * 0.032), 0, Math.PI * 2);
+      // Eyes
+      ctx.arc(midX - w * 0.13, y + h * 0.27 - bob, Math.max(2, w * 0.04), 0, Math.PI * 2);
+      ctx.arc(midX + w * 0.13, y + h * 0.27 - bob, Math.max(2, w * 0.04), 0, Math.PI * 2);
+      ctx.fill();
+      return;
+    }
+
+    if (variant === 'jungle_deer') {
+      // Slender spotted deer with branching antlers!
+      drawTwoLegPair(x + w * 0.34, x + w * 0.66, y + h * 0.6, w * 0.11, h * 0.4, '#B45309', '#451A03');
+      ctx.fillStyle = '#D97706';
+      ctx.beginPath();
+      ctx.ellipse(midX, y + h * 0.5 - bob, w * 0.3, h * 0.26, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // White spots on chest
+      ctx.fillStyle = '#FEF3C7';
+      for (const [sx, sy] of [[-0.12, 0.46], [0.1, 0.48], [0, 0.58]]) {
+        ctx.beginPath();
+        ctx.arc(midX + w * sx, y + h * sy - bob, Math.max(2, w * 0.045), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // Slender neck & head
+      ctx.fillStyle = '#D97706';
+      ctx.fillRect(midX - w * 0.1, y + h * 0.24 - bob, w * 0.2, h * 0.22);
+      ctx.beginPath();
+      ctx.ellipse(midX, y + h * 0.24 - bob, w * 0.2, h * 0.14, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // Branching antlers
+      ctx.strokeStyle = '#78350F';
+      ctx.lineWidth = Math.max(2, w * 0.04);
+      ctx.beginPath();
+      ctx.moveTo(midX - w * 0.1, y + h * 0.14 - bob);
+      ctx.lineTo(midX - w * 0.28, y + h * 0.01 - bob);
+      ctx.moveTo(midX - w * 0.2, y + h * 0.08 - bob);
+      ctx.lineTo(midX - w * 0.12, y + h * 0.01 - bob);
+      ctx.moveTo(midX + w * 0.1, y + h * 0.14 - bob);
+      ctx.lineTo(midX + w * 0.28, y + h * 0.01 - bob);
+      ctx.moveTo(midX + w * 0.2, y + h * 0.08 - bob);
+      ctx.lineTo(midX + w * 0.12, y + h * 0.01 - bob);
+      ctx.stroke();
+      ctx.fillStyle = '#0F172A';
+      ctx.beginPath();
+      ctx.arc(midX - w * 0.09, y + h * 0.22 - bob, Math.max(2, w * 0.036), 0, Math.PI * 2);
+      ctx.arc(midX + w * 0.09, y + h * 0.22 - bob, Math.max(2, w * 0.036), 0, Math.PI * 2);
+      ctx.arc(midX, y + h * 0.31 - bob, Math.max(2, w * 0.04), 0, Math.PI * 2);
+      ctx.fill();
+      return;
+    }
+
+    if (variant === 'lakeside_horse' || variant === 'hill_horse') {
+      const coatCol = variant === 'lakeside_horse' ? '#92400E' : '#F8FAFC';
+      const maneCol = variant === 'lakeside_horse' ? '#291709' : '#64748B';
+      drawTwoLegPair(x + w * 0.3, x + w * 0.7, y + h * 0.56, w * 0.14, h * 0.44, coatCol, '#0F172A');
+      ctx.fillStyle = coatCol;
+      ctx.beginPath();
+      ctx.ellipse(midX, y + h * 0.48 - bob, w * 0.34, h * 0.26, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // Colorful saddle blanket
+      ctx.fillStyle = variant === 'hill_horse' ? '#DC2626' : '#0284C7';
+      ctx.fillRect(midX - w * 0.28, y + h * 0.34 - bob, w * 0.56, h * 0.12);
+      // Tall proud neck & flowing mane
+      ctx.fillStyle = maneCol;
+      ctx.beginPath();
+      ctx.ellipse(midX + w * 0.08, y + h * 0.16 - bob, w * 0.16, h * 0.16, 0.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = coatCol;
+      ctx.beginPath();
+      ctx.ellipse(midX, y + h * 0.22 - bob, w * 0.22, h * 0.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#0F172A';
+      ctx.lineWidth = Math.max(1.2, strokeW * 0.65);
+      ctx.stroke();
+      // Pointed ears
+      ctx.fillStyle = coatCol;
+      ctx.beginPath();
+      ctx.moveTo(midX - w * 0.16, y + h * 0.12 - bob);
+      ctx.lineTo(midX - w * 0.2, y - h * 0.02 - bob);
+      ctx.lineTo(midX - w * 0.04, y + h * 0.08 - bob);
+      ctx.moveTo(midX + w * 0.16, y + h * 0.12 - bob);
+      ctx.lineTo(midX + w * 0.2, y - h * 0.02 - bob);
+      ctx.lineTo(midX + w * 0.04, y + h * 0.08 - bob);
+      ctx.fill();
+      // Eyes & muzzle
+      ctx.fillStyle = '#0F172A';
+      ctx.beginPath();
+      ctx.arc(midX - w * 0.1, y + h * 0.19 - bob, Math.max(2, w * 0.038), 0, Math.PI * 2);
+      ctx.arc(midX + w * 0.1, y + h * 0.19 - bob, Math.max(2, w * 0.038), 0, Math.PI * 2);
+      ctx.fill();
+      return;
+    }
+
+    if (variant === 'lakeside_goose') {
+      // Pair of waddling white geese with flapping wings & orange beaks!
+      const wingFlap = Math.sin(time * 16 + obs.id) * h * 0.12;
+      for (let i = 0; i < 2; i++) {
+        const gx = x + (i === 0 ? w * 0.3 : w * 0.7);
+        const gbob = Math.abs(Math.sin(phase + i * 1.4)) * h * 0.07;
+        // Orange webbed feet
+        ctx.fillStyle = '#F97316';
+        ctx.fillRect(gx - w * 0.1, baseY - h * 0.1, w * 0.08, h * 0.1);
+        ctx.fillRect(gx + w * 0.02, baseY - h * 0.1, w * 0.08, h * 0.1);
+        // Flapping wings
+        ctx.fillStyle = '#E2E8F0';
+        ctx.beginPath();
+        ctx.ellipse(gx - w * 0.2, y + h * 0.6 - gbob - wingFlap * 0.4, w * 0.16, h * 0.14, -0.4, 0, Math.PI * 2);
+        ctx.ellipse(gx + w * 0.2, y + h * 0.6 - gbob - wingFlap * 0.4, w * 0.16, h * 0.14, 0.4, 0, Math.PI * 2);
+        ctx.fill();
+        // Plump body & neck
+        ctx.fillStyle = '#FFFFFF';
+        ctx.beginPath();
+        ctx.ellipse(gx, y + h * 0.66 - gbob, w * 0.18, h * 0.24, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillRect(gx - w * 0.06, y + h * 0.26 - gbob, w * 0.12, h * 0.3);
+        ctx.beginPath();
+        ctx.arc(gx, y + h * 0.24 - gbob, Math.max(4, w * 0.12), 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#64748B';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+        // Orange beak
+        ctx.fillStyle = '#F97316';
+        ctx.beginPath();
+        ctx.ellipse(gx, y + h * 0.28 - gbob, w * 0.08, h * 0.06, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#0F172A';
+        ctx.beginPath();
+        ctx.arc(gx - w * 0.04, y + h * 0.21 - gbob, Math.max(1.5, w * 0.025), 0, Math.PI * 2);
+        ctx.arc(gx + w * 0.04, y + h * 0.21 - gbob, Math.max(1.5, w * 0.025), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      return;
+    }
+
+    // Small agile oncoming animals: city_dog, village_goat, hill_mountain_goat, jungle_boar
+    const isDog = variant === 'city_dog';
+    const isBoar = variant === 'jungle_boar';
+    const isMtnGoat = variant === 'hill_mountain_goat';
+    const bodyCol = isDog ? '#C2410C' : isBoar ? '#44403C' : isMtnGoat ? '#F8FAFC' : '#E7E5E4';
+    const earCol = isDog ? '#7C2D12' : isBoar ? '#1C1917' : '#94A3B8';
+
+    drawTwoLegPair(x + w * 0.3, x + w * 0.7, y + h * 0.62, w * 0.14, h * 0.38, bodyCol, '#0F172A');
+    ctx.fillStyle = bodyCol;
+    ctx.beginPath();
+    ctx.ellipse(midX, y + h * 0.56 - bob, w * 0.36, h * 0.28, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#0F172A';
+    ctx.lineWidth = Math.max(1.4, strokeW * 0.7);
+    ctx.stroke();
+
+    // Ears or swept-back goat horns
+    if (isDog) {
+      ctx.fillStyle = earCol;
+      ctx.beginPath();
+      ctx.ellipse(midX - w * 0.24, y + h * 0.28 - bob, w * 0.1, h * 0.18, -0.35, 0, Math.PI * 2);
+      ctx.ellipse(midX + w * 0.24, y + h * 0.28 - bob, w * 0.1, h * 0.18, 0.35, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (!isBoar) {
+      ctx.strokeStyle = '#78350F';
+      ctx.lineWidth = Math.max(2, w * 0.055);
+      ctx.beginPath();
+      ctx.moveTo(midX - w * 0.1, y + h * 0.18 - bob);
+      ctx.quadraticCurveTo(midX - w * 0.24, y + h * 0.02 - bob, midX - w * 0.3, y + h * 0.06 - bob);
+      ctx.moveTo(midX + w * 0.1, y + h * 0.18 - bob);
+      ctx.quadraticCurveTo(midX + w * 0.24, y + h * 0.02 - bob, midX + w * 0.3, y + h * 0.06 - bob);
+      ctx.stroke();
+    }
+
+    // Head
+    ctx.fillStyle = bodyCol;
+    ctx.beginPath();
+    ctx.ellipse(midX, y + h * 0.34 - bob, w * 0.24, h * 0.22, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Boar snout + white curved side tusks!
+    if (isBoar) {
+      ctx.fillStyle = '#FDA4AF';
+      ctx.beginPath();
+      ctx.ellipse(midX, y + h * 0.44 - bob, w * 0.14, h * 0.1, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#FEF3C7';
+      ctx.beginPath();
+      ctx.moveTo(midX - w * 0.12, y + h * 0.46 - bob);
+      ctx.lineTo(midX - w * 0.28, y + h * 0.3 - bob);
+      ctx.lineTo(midX - w * 0.16, y + h * 0.5 - bob);
+      ctx.moveTo(midX + w * 0.12, y + h * 0.46 - bob);
+      ctx.lineTo(midX + w * 0.28, y + h * 0.3 - bob);
+      ctx.lineTo(midX + w * 0.16, y + h * 0.5 - bob);
+      ctx.fill();
+    } else {
+      ctx.fillStyle = '#0F172A';
+      ctx.beginPath();
+      ctx.arc(midX, y + h * 0.44 - bob, Math.max(2.5, w * 0.065), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = '#0F172A';
+    ctx.beginPath();
+    ctx.arc(midX - w * 0.11, y + h * 0.3 - bob, Math.max(2, w * 0.042), 0, Math.PI * 2);
+    ctx.arc(midX + w * 0.11, y + h * 0.3 - bob, Math.max(2, w * 0.042), 0, Math.PI * 2);
+    ctx.fill();
   }
 
   private drawMonsoonPuddles(ctx: CanvasRenderingContext2D, engine: GameEngine): void {

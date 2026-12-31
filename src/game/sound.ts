@@ -1053,6 +1053,233 @@ class SoundEngine {
     }
   }
 
+  public playOncomingSound(
+    kind:
+      | 'bus_horn'
+      | 'truck_horn'
+      | 'tractor_chug'
+      | 'auto_horn'
+      | 'taxi_horn'
+      | 'scooter_beep'
+      | 'bike_rev'
+      | 'cycle_bell'
+      | 'jeep_horn'
+      | 'van_horn'
+      | 'elephant'
+      | 'rhino'
+      | 'cow'
+      | 'buffalo'
+      | 'bullock'
+      | 'yak'
+      | 'dog'
+      | 'goat'
+      | 'deer'
+      | 'horse'
+      | 'goose'
+      | 'boar'
+  ): void {
+    const ctx = this.getCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const dest = this.sfxDest(ctx);
+
+    const playTone = (
+      type: OscillatorType,
+      fStart: number,
+      fEnd: number,
+      startOffset: number,
+      dur: number,
+      peak: number,
+      filterType: BiquadFilterType = 'lowpass',
+      filterFreq = 1200,
+      filterQ = 1.0
+    ) => {
+      const osc = ctx.createOscillator();
+      const filter = ctx.createBiquadFilter();
+      const g = ctx.createGain();
+      const t0 = now + startOffset;
+      osc.type = type;
+      osc.frequency.setValueAtTime(fStart, t0);
+      if (fEnd !== fStart) {
+        osc.frequency.exponentialRampToValueAtTime(Math.max(20, fEnd), t0 + dur);
+      }
+      filter.type = filterType;
+      filter.frequency.setValueAtTime(filterFreq, t0);
+      filter.Q.value = filterQ;
+      g.gain.setValueAtTime(0.0005, t0);
+      g.gain.linearRampToValueAtTime(peak, t0 + Math.min(0.025, dur * 0.25));
+      g.gain.exponentialRampToValueAtTime(0.0005, t0 + dur);
+      osc.connect(filter);
+      filter.connect(g);
+      g.connect(dest);
+      osc.start(t0);
+      osc.stop(t0 + dur + 0.02);
+    };
+
+    const playNoiseBurst = (
+      startOffset: number,
+      dur: number,
+      peak: number,
+      filterType: BiquadFilterType,
+      freq: number,
+      Q = 1.2
+    ) => {
+      const len = Math.max(256, Math.floor(ctx.sampleRate * dur));
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const d = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) {
+        d[i] = Math.random() * 2 - 1;
+      }
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      const filter = ctx.createBiquadFilter();
+      filter.type = filterType;
+      filter.frequency.setValueAtTime(freq, now + startOffset);
+      filter.Q.value = Q;
+      const g = ctx.createGain();
+      const t0 = now + startOffset;
+      g.gain.setValueAtTime(0.0005, t0);
+      g.gain.linearRampToValueAtTime(peak, t0 + Math.min(0.02, dur * 0.3));
+      g.gain.exponentialRampToValueAtTime(0.0005, t0 + dur);
+      src.connect(filter);
+      filter.connect(g);
+      g.connect(dest);
+      src.start(t0);
+      src.stop(t0 + dur + 0.02);
+    };
+
+    switch (kind) {
+      case 'bus_horn':
+        // Deep dual-tone air horn ("POOOONK!") + gentle air-brake hiss ("psshh")
+        playTone('sawtooth', 168, 165, 0, 0.34, 0.048, 'lowpass', 620);
+        playTone('sawtooth', 211, 207, 0, 0.34, 0.045, 'lowpass', 680);
+        playNoiseBurst(0.28, 0.16, 0.026, 'bandpass', 2400, 1.4);
+        break;
+      case 'truck_horn':
+        // Iconic musical three-note highway truck horn!
+        playTone('sawtooth', 196, 196, 0, 0.13, 0.048, 'lowpass', 720);
+        playTone('sawtooth', 247, 247, 0, 0.13, 0.04, 'lowpass', 780);
+        playTone('sawtooth', 220, 220, 0.16, 0.12, 0.045, 'lowpass', 720);
+        playTone('sawtooth', 196, 194, 0.31, 0.24, 0.052, 'lowpass', 680);
+        playTone('sawtooth', 247, 244, 0.31, 0.24, 0.042, 'lowpass', 740);
+        break;
+      case 'tractor_chug':
+        // Rhythmic diesel "dug-dug-dug-dug" engine putt-putt
+        for (let i = 0; i < 4; i++) {
+          playTone('sawtooth', 62 - i * 1.5, 42, i * 0.095, 0.075, 0.068, 'lowpass', 240);
+          playNoiseBurst(i * 0.095, 0.045, 0.025, 'lowpass', 360);
+        }
+        break;
+      case 'auto_horn':
+        this.playAutoHorn();
+        break;
+      case 'taxi_horn':
+        // Classic two-tone urban car honk ("honk-honk!")
+        for (const t0 of [0, 0.18]) {
+          playTone('sawtooth', 392, 388, t0, 0.13, 0.042, 'lowpass', 1200);
+          playTone('sawtooth', 494, 490, t0, 0.13, 0.036, 'lowpass', 1350);
+        }
+        break;
+      case 'scooter_beep':
+        // Crisp high-pitched scooter "beep-beep" + quick zip pass
+        playTone('square', 720, 710, 0, 0.075, 0.032, 'bandpass', 1400, 1.5);
+        playTone('square', 745, 735, 0.1, 0.085, 0.032, 'bandpass', 1450, 1.5);
+        playTone('triangle', 260, 150, 0.16, 0.22, 0.028, 'lowpass', 600);
+        break;
+      case 'bike_rev':
+        // Sport bike throttle rev-pass ("vrrrooom!")
+        playTone('sawtooth', 145, 420, 0, 0.2, 0.045, 'bandpass', 900, 1.2);
+        playTone('sawtooth', 420, 190, 0.2, 0.24, 0.042, 'bandpass', 680, 1.0);
+        break;
+      case 'cycle_bell':
+        // Bright metallic bicycle bell ("tring-tring!")
+        for (const t0 of [0, 0.12]) {
+          playTone('sine', 2180, 2140, t0, 0.18, 0.05, 'highpass', 1500);
+          playTone('triangle', 4360, 4280, t0, 0.12, 0.022, 'highpass', 2500);
+        }
+        break;
+      case 'jeep_horn':
+        // Rugged SUV single deep-mid horn + brief rumble
+        playTone('sawtooth', 262, 258, 0, 0.2, 0.052, 'lowpass', 880);
+        playTone('sawtooth', 330, 326, 0, 0.2, 0.04, 'lowpass', 980);
+        playNoiseBurst(0, 0.26, 0.022, 'lowpass', 280);
+        break;
+      case 'van_horn':
+        // Warm hollow delivery van honk
+        playTone('sawtooth', 294, 288, 0, 0.22, 0.048, 'lowpass', 920);
+        playTone('square', 370, 364, 0, 0.22, 0.026, 'lowpass', 880);
+        break;
+      case 'elephant':
+        // Expressive brassy trumpeting sweep + tiny rumble
+        playTone('sawtooth', 230, 560, 0, 0.16, 0.058, 'bandpass', 920, 2.2);
+        playTone('sawtooth', 560, 360, 0.15, 0.26, 0.052, 'bandpass', 780, 2.0);
+        playTone('sawtooth', 115, 92, 0.12, 0.28, 0.025, 'lowpass', 300);
+        break;
+      case 'rhino':
+        // Deep snorting grunt + heavy foot stomp
+        playNoiseBurst(0, 0.14, 0.05, 'bandpass', 420, 1.8);
+        playTone('sawtooth', 98, 56, 0.02, 0.22, 0.068, 'lowpass', 260);
+        playTone('sine', 78, 36, 0.2, 0.14, 0.075, 'lowpass', 180);
+        break;
+      case 'cow':
+        // Warm classic moo (gentle rise then dip)
+        playTone('sawtooth', 124, 142, 0, 0.16, 0.05, 'lowpass', 410);
+        playTone('sawtooth', 142, 98, 0.14, 0.28, 0.05, 'lowpass', 340);
+        break;
+      case 'buffalo':
+        // Deeper, throatier buffalo bellow
+        playTone('sawtooth', 88, 72, 0, 0.38, 0.066, 'lowpass', 270);
+        playNoiseBurst(0.05, 0.26, 0.02, 'lowpass', 320);
+        break;
+      case 'bullock':
+        // Gentle brass yoke bell jingle + low ox snort
+        playTone('sine', 1480, 1460, 0, 0.2, 0.036, 'highpass', 1000);
+        playTone('sine', 1760, 1740, 0.14, 0.18, 0.028, 'highpass', 1100);
+        playTone('sawtooth', 106, 84, 0.04, 0.28, 0.048, 'lowpass', 310);
+        break;
+      case 'yak':
+        // Gravelly mountain yak grunt + warm copper neck bell
+        playTone('sawtooth', 92, 68, 0, 0.26, 0.06, 'lowpass', 250);
+        playTone('triangle', 880, 865, 0.08, 0.3, 0.04, 'bandpass', 1200, 3.0);
+        playTone('sine', 1320, 1300, 0.16, 0.24, 0.022, 'highpass', 1000);
+        break;
+      case 'dog':
+        // Playful crisp double bark ("woof-woof!")
+        playTone('triangle', 430, 170, 0, 0.1, 0.068, 'bandpass', 760, 1.5);
+        playTone('triangle', 470, 185, 0.14, 0.11, 0.068, 'bandpass', 800, 1.5);
+        break;
+      case 'goat':
+        // Fluttering authentic tremolo bleat ("meeeh-eh-eh!")
+        for (let i = 0; i < 4; i++) {
+          playTone('square', 385 + (i % 2) * 35, 365 + (i % 2) * 30, i * 0.055, 0.05, 0.034, 'bandpass', 1020, 2.5);
+        }
+        break;
+      case 'deer':
+        // Alert high woodland whistle-bark
+        playTone('triangle', 920, 620, 0, 0.14, 0.046, 'bandpass', 1250, 2.4);
+        playTone('triangle', 860, 560, 0.19, 0.12, 0.038, 'bandpass', 1180, 2.4);
+        break;
+      case 'horse':
+        // Expressive neigh/whinny + subtle hoof clop
+        playTone('sawtooth', 540, 810, 0, 0.09, 0.042, 'bandpass', 1150, 2.2);
+        playTone('sawtooth', 810, 320, 0.08, 0.24, 0.042, 'bandpass', 980, 2.2);
+        playNoiseBurst(0.24, 0.035, 0.045, 'bandpass', 620, 3.0);
+        playNoiseBurst(0.32, 0.035, 0.045, 'bandpass', 700, 3.0);
+        break;
+      case 'goose':
+        // Funny double waddling goose honk ("honk-honk!")
+        playTone('sawtooth', 318, 252, 0, 0.12, 0.046, 'bandpass', 940, 3.0);
+        playTone('sawtooth', 332, 260, 0.16, 0.12, 0.046, 'bandpass', 980, 3.0);
+        break;
+      case 'boar':
+        // Snappy double wild boar grunt-snort
+        playTone('sawtooth', 122, 68, 0, 0.11, 0.062, 'lowpass', 340);
+        playTone('sawtooth', 132, 62, 0.14, 0.12, 0.062, 'lowpass', 320);
+        playNoiseBurst(0.02, 0.08, 0.028, 'bandpass', 480, 1.5);
+        break;
+    }
+  }
+
   public playSkillReady(): void {
     const ctx = this.getCtx();
     if (!ctx) return;

@@ -43,6 +43,7 @@ import {
   AccessoryId,
   DailyReward,
   HudSnapshot,
+  ONCOMING_META,
   OutfitId,
   SCENARIOS,
   SkillId,
@@ -65,6 +66,7 @@ const INITIAL_HUD: HudSnapshot = {
   isNewBest: false,
   speedPct: 0,
   crashReason: null,
+  crashVariant: null,
   combo: 1,
   comboProgress: 0,
   nearMissCount: 0,
@@ -824,6 +826,9 @@ export default function App() {
   };
 
   const obstacleLabel = (() => {
+    if (hud.crashVariant && ONCOMING_META[hud.crashVariant]) {
+      return ONCOMING_META[hud.crashVariant].label;
+    }
     const r = hud.crashReason;
     const s = hud.scenarioId;
     if (s === 'village') {

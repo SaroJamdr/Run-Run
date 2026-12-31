@@ -43,6 +43,9 @@ import {
   MemeCaption,
   Obstacle,
   ObstacleKind,
+  ONCOMING_BY_SCENARIO,
+  ONCOMING_META,
+  OncomingVariant,
   OutfitId,
   OUTFITS,
   Particle,
@@ -180,6 +183,8 @@ export class GameEngine {
   private lastPowerUpWave: number = -2;
   private lastBoostWave: number = -3;
   private lastRushHourWave: number = -5;
+  private lastLightVariant: OncomingVariant | null = null;
+  private lastHeavyVariant: OncomingVariant | null = null;
   private bestMarkerPassed: boolean = false;
   public runTurnActive: boolean = false;
   public runTurnTimer: number = 0;
@@ -581,6 +586,7 @@ export class GameEngine {
       squash: 0,
       crashTimer: 0,
       crashReason: null,
+      crashVariant: null,
       invulnTimer: 0,
       boostTimer: 0,
     };
@@ -1770,7 +1776,7 @@ export class GameEngine {
         continue;
       }
 
-      // Oncoming horn cue so moving vehicles feel alive and telegraph fairly
+      // Oncoming horn / animal cue so moving vehicles and wildlife feel alive and telegraph fairly
       if (
         (obs.kind === 'van_moving' || obs.kind === 'auto_moving') &&
         !obs.honked &&
@@ -1778,10 +1784,15 @@ export class GameEngine {
         obs.z > 20
       ) {
         obs.honked = true;
-        sound.playAutoHorn();
+        const meta = obs.variant ? ONCOMING_META[obs.variant] : null;
+        if (meta) {
+          sound.playOncomingSound(meta.soundKind);
+        } else {
+          sound.playAutoHorn();
+        }
       }
 
-      // Smooth lane weaving for moving auto-rickshaws AFTER turn indicator flashes
+      // Smooth lane weaving for moving light vehicles/animals AFTER turn indicator flashes
       if (
         obs.kind === 'auto_moving' &&
         obs.targetLane !== undefined &&
@@ -1802,20 +1813,21 @@ export class GameEngine {
         (obs.kind === 'van_moving' || obs.kind === 'auto_moving') &&
         obs.z > 8 &&
         obs.z < 75 &&
-        Math.random() < 0.18
+        Math.random() < 0.2
       ) {
+        const isAnimal = obs.variant ? ONCOMING_META[obs.variant].category === 'animal' : false;
         this.particles.push({
-          x: obsX + (Math.random() - 0.5) * 0.25,
-          y: 0.4,
-          z: obs.z + obs.depth * 0.65,
-          vx: (Math.random() - 0.5) * 0.4,
-          vy: 0.8 + Math.random() * 0.6,
+          x: obsX + (Math.random() - 0.5) * (isAnimal ? 0.55 : 0.25),
+          y: isAnimal ? 0.14 : 0.4,
+          z: obs.z + obs.depth * (isAnimal ? 0.45 : 0.65),
+          vx: (Math.random() - 0.5) * (isAnimal ? 0.7 : 0.4),
+          vy: (isAnimal ? 0.45 : 0.8) + Math.random() * 0.5,
           vz: 1.0,
-          size: 0.2,
-          color: 'rgba(203, 213, 225, 0.5)',
+          size: isAnimal ? 0.24 : 0.2,
+          color: isAnimal ? 'rgba(217, 179, 130, 0.52)' : 'rgba(203, 213, 225, 0.5)',
           life: 0,
-          maxLife: 0.35,
-          gravity: -0.6,
+          maxLife: isAnimal ? 0.42 : 0.35,
+          gravity: isAnimal ? -0.25 : -0.6,
           shape: 'dust',
         });
       }
@@ -2050,7 +2062,7 @@ export class GameEngine {
       if (difficulty > 0.2 && Math.random() < 0.6) {
         this.pushObstacle(shuffled[2], WORLD.SPAWN_Z + (Math.random() * 2 - 1), 'crate_tall');
       }
-    } else if (patternRoll < 0.72) {
+    } else if (patternRoll < 0.68) {
       // Two blocked lanes: guaranteed 1 open lane (with coins) or 1 jump/slide lane
       const openLane = shuffled[0];
       freeLane = openLane;
@@ -2079,38 +2091,49 @@ export class GameEngine {
         this.pushObstacle(laneC, WORLD.SPAWN_Z, kindC);
       }
       this.spawnCoinLine(openLane, WORLD.SPAWN_Z - 3.5, 4, 2.3, 0.72);
-    } else if (patternRoll < 0.88 && this.score > 160) {
-      // Rush Hour lane chase event (starting 280m+) or solo moving traffic hazard
-      if (this.distance >= 280 && this.waveCount - this.lastRushHourWave >= 6) {
+    } else if (patternRoll < 0.9 && this.score > 65) {
+      // Rush Hour chase event (starting 240m+) or varied oncoming vehicle / animal
+      if (this.distance >= 240 && this.waveCount - this.lastRushHourWave >= 5) {
         this.lastRushHourWave = this.waveCount;
         const escapeLane = shuffled[0];
         freeLane = escapeLane;
         const laneAuto = shuffled[1];
         const laneVan = shuffled[2];
-        // Staggered moving vehicles leaving 1 guaranteed safe escape lane full of coins!
+        // Staggered oncoming vehicles/animals leaving 1 guaranteed safe escape lane full of coins!
         this.pushObstacle(laneAuto, WORLD.SPAWN_Z + 10, 'auto_moving');
         this.pushObstacle(laneVan, WORLD.SPAWN_Z + 22, 'van_moving');
         this.spawnCoinLine(escapeLane, WORLD.SPAWN_Z - 2, 5, 2.6, 0.72);
-        this.milestoneBanner = 'RUSH HOUR!';
+        const s = this.spawnScenarioId;
+        this.milestoneBanner =
+          s === 'jungle'
+            ? 'STAMPEDE!'
+            : s === 'village' || s === 'hillside'
+              ? 'WATCH AHEAD!'
+              : 'RUSH HOUR!';
         this.milestoneBannerTimer = 1.65;
-        sound.playAutoHorn();
-      } else if (Math.random() < 0.52) {
-        // Weaving oncoming auto-rickshaw that signals before shifting one lane over
+      } else if (Math.random() < 0.54) {
+        // Oncoming nimble vehicle or animal (may signal & weave into an adjacent lane)
         const autoLane = shuffled[0];
-        const possibleTargets: Lane[] = [];
-        if (autoLane > -1) possibleTargets.push((autoLane - 1) as Lane);
-        if (autoLane < 1) possibleTargets.push((autoLane + 1) as Lane);
-        const shiftTo = possibleTargets[Math.floor(Math.random() * possibleTargets.length)];
-        freeLane = lanes.find((l) => l !== autoLane && l !== shiftTo) ?? (autoLane === 0 ? 1 : (-autoLane as Lane));
-        this.pushObstacle(autoLane, WORLD.SPAWN_Z + 12, 'auto_moving', shiftTo, 60);
+        const shouldWeave = Math.random() < 0.55;
+        let shiftTo: Lane | undefined;
+        if (shouldWeave) {
+          const possibleTargets: Lane[] = [];
+          if (autoLane > -1) possibleTargets.push((autoLane - 1) as Lane);
+          if (autoLane < 1) possibleTargets.push((autoLane + 1) as Lane);
+          shiftTo = possibleTargets[Math.floor(Math.random() * possibleTargets.length)];
+          freeLane = lanes.find((l) => l !== autoLane && l !== shiftTo) ?? (autoLane === 0 ? 1 : (-autoLane as Lane));
+        } else {
+          freeLane = shuffled[1];
+        }
+        this.pushObstacle(autoLane, WORLD.SPAWN_Z + 12, 'auto_moving', shiftTo, shiftTo !== undefined ? 60 : undefined);
         this.spawnCoinLine(freeLane, WORLD.SPAWN_Z - 3, 4, 2.4, 0.72);
       } else {
-        // Oncoming moving delivery van with gentle headlights
+        // Heavy oncoming vehicle or large animal
         const vanLane = shuffled[0];
         freeLane = shuffled[1];
         this.pushObstacle(vanLane, WORLD.SPAWN_Z + 12, 'van_moving');
         this.spawnCoinLine(freeLane, WORLD.SPAWN_Z - 3, 4, 2.4, 0.72);
-        if (difficulty > 0.25 && Math.random() < 0.6) {
+        if (difficulty > 0.2 && Math.random() < 0.62) {
           const extraKind: ObstacleKind = Math.random() > 0.5 ? 'sign_high' : 'barrier_low';
           this.pushObstacle(shuffled[2], WORLD.SPAWN_Z + 1, extraKind);
         }
@@ -2253,6 +2276,35 @@ export class GameEngine {
         break;
     }
 
+    let variant: OncomingVariant | undefined;
+    if (kind === 'auto_moving' || kind === 'van_moving') {
+      const poolGroup = ONCOMING_BY_SCENARIO[this.spawnScenarioId];
+      const basePool = kind === 'auto_moving' ? poolGroup.light : poolGroup.heavy;
+      // Avoid spawning a jumpable low animal when it's going to weave lanes so telegraph stays crystal clear
+      const filteredPool =
+        targetLane !== undefined
+          ? basePool.filter((v) => !ONCOMING_META[v].jumpable)
+          : basePool;
+      const pool = filteredPool.length > 0 ? filteredPool : basePool;
+      const prev = kind === 'auto_moving' ? this.lastLightVariant : this.lastHeavyVariant;
+      const fresh = pool.filter((v) => v !== prev);
+      const pickList = fresh.length > 0 ? fresh : pool;
+      variant = pickList[Math.floor(Math.random() * pickList.length)];
+      if (kind === 'auto_moving') {
+        this.lastLightVariant = variant;
+      } else {
+        this.lastHeavyVariant = variant;
+      }
+      const meta = ONCOMING_META[variant];
+      if (meta.height !== undefined) height = meta.height;
+      if (meta.width !== undefined) width = meta.width;
+      if (meta.depth !== undefined) depth = meta.depth;
+      if (meta.speedOffset !== undefined) speedOffset = meta.speedOffset;
+      if (meta.jumpable && targetLane === undefined) {
+        jumpable = true;
+      }
+    }
+
     this.obstacles.push({
       id: this.nextId++,
       lane,
@@ -2273,6 +2325,7 @@ export class GameEngine {
       shiftStartZ,
       honked: false,
       scenario: this.spawnScenarioId,
+      variant,
     });
   }
 
@@ -2352,6 +2405,7 @@ export class GameEngine {
   private triggerGameOver(obs: Obstacle): void {
     this.state = 'GAME_OVER';
     this.player.crashReason = obs.kind;
+    this.player.crashVariant = obs.variant ?? null;
     this.player.crashTimer = 0;
     this.player.isSliding = false;
     this.player.vy = 7.5;
@@ -2493,6 +2547,7 @@ export class GameEngine {
     this.player.invulnTimer = 2.8;
     this.player.boostTimer = 0.85;
     this.player.crashReason = null;
+    this.player.crashVariant = null;
     this.player.crashTimer = 0;
     this.player.squash = -0.25;
     this.hitStopTimer = 0;
@@ -2701,6 +2756,7 @@ export class GameEngine {
       isNewBest: this.isNewBest,
       speedPct: Math.max(0, Math.min(100, speedPct)),
       crashReason: this.player.crashReason,
+      crashVariant: this.player.crashVariant,
       combo: this.combo,
       comboProgress: this.comboTimer / WORLD.COMBO_DURATION,
       nearMissCount: this.nearMissCount,
